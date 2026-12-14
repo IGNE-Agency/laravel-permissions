@@ -17,8 +17,9 @@ In most apps a permission name is a string typed by hand in several places: the 
 
 | Feature | Default | Turn it on or off |
 |---|---|---|
-| Default actions: `viewAny`, `view`, `create`, `update`, `delete`, `restore`, `destroy` | Off | `UsesActions` on the subject. `UsesCustomActions` lists its own; the `actions` key swaps the default set for every subject. |
-| Spaces, such as `admin` and `portal`, each with its own `access` permission | Off | `UsesSpaces` on the subject and the space enum in the `spaces` key. `UsesCustomSpaces` lists a subject's own spaces; `FiltersPerSpace` decides per space whether it exists there. |
+| Default actions: `viewAny`, `view`, `create`, `update`, `delete`, `restore`, `destroy` | Off | `UsesActions` on the subject. `ExtendActions` adds actions, `ExceptActions` leaves some out, `UsesCustomActions` lists its own; the `actions` key swaps the default set for every subject. |
+| `restore` and `destroy` only for models with `SoftDeletes` | On | `ExtendActions` adds them back for one model; `'soft_delete_actions' => []` turns it off. |
+| Spaces, such as `admin` and `portal`, each with its own `access` permission | Off | `UsesSpaces` on the subject and the space enum in the `spaces` key. `UsesCustomSpaces` lists a subject's own spaces, `ExceptSpaces` leaves some out; `FiltersPerSpace` decides per space whether it exists there. |
 | Required space access: a name in a space only works with that space's `access` | On | `'requires_access' => false`, or `RequiresAccess` on the space enum for some spaces only. |
 | Implied actions: `update` grants `view`, `view` grants `viewAny` | On | `'implied_actions' => []`, or `ImpliesActions` on a subject for its own rules. |
 | The checked user's space: `permission()->update($post)` without `in()` | Every space whose `access` the user holds | `HasPermissionSpace` on the user model decides the spaces itself. |

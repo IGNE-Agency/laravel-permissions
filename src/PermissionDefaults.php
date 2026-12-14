@@ -9,11 +9,14 @@ use Igne\Permissions\Contracts\SpaceEnum;
 use Igne\Permissions\Contracts\UsesActions;
 use Igne\Permissions\Contracts\UsesSpaces;
 use Igne\Permissions\Exceptions\PermissionException;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Facades\Config;
 
 /**
  * The actions of every {@see UsesActions} subject and the spaces of every {@see UsesSpaces}
- * subject that do not list their own, read from the "actions" and "spaces" config keys.
+ * subject that do not list their own, read from the "actions", "soft_delete_actions" and "spaces"
+ * config keys.
  */
 final class PermissionDefaults
 {
@@ -29,6 +32,47 @@ final class PermissionDefaults
         }
 
         return $actionEnum::cases();
+    }
+
+    /**
+     * The default actions of one subject: all of them, except that a model without Laravel's
+     * {@see SoftDeletes} trait does not get the soft delete actions, as its delete is final.
+     *
+     * @param  class-string  $subjectType
+     * @return list<PermissionActionEnum>
+     */
+    public static function actionsFor(string $subjectType): array
+    {
+        $actions = self::actions();
+
+        if (! is_a($subjectType, Model::class, true) || \in_array(SoftDeletes::class, class_uses_recursive($subjectType), true)) {
+            return $actions;
+        }
+
+        $softDeleteActions = self::softDeleteActions();
+
+        return array_values(array_filter($actions, static fn (PermissionActionEnum $action): bool => ! \in_array($action, $softDeleteActions, true)));
+    }
+
+    /**
+     * The actions that only exist for a model with soft deletes, restore and destroy by default.
+     *
+     * @return list<PermissionActionEnum>
+     */
+    public static function softDeleteActions(): array
+    {
+        $configured = Config::get('permissions.soft_delete_actions', [PermissionAction::RESTORE, PermissionAction::DESTROY]);
+
+        if (! \is_array($configured)) {
+            throw PermissionException::invalidConfig('soft_delete_actions', 'must be a list of action enum cases');
+        }
+
+        return array_values(array_map(
+            static fn (mixed $action): PermissionActionEnum => $action instanceof PermissionActionEnum
+                ? $action
+                : throw PermissionException::invalidConfig('soft_delete_actions', 'must be a list of action enum cases'),
+            $configured,
+        ));
     }
 
     /**

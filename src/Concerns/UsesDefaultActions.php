@@ -10,7 +10,9 @@ use Igne\Permissions\PermissionDefaults;
 
 /**
  * The default actions as actions(), for a {@see UsesCustomActions} subject whose list starts from
- * them: define actions() and build on self::defaultActions().
+ * them: define actions() and build on self::defaultActions(). They are the subject's own defaults,
+ * so a model without soft deletes gets no soft delete actions; see
+ * {@see PermissionDefaults::actionsFor()}.
  */
 trait UsesDefaultActions
 {
@@ -27,6 +29,6 @@ trait UsesDefaultActions
      */
     protected static function defaultActions(): array
     {
-        return PermissionDefaults::actions();
+        return PermissionDefaults::actionsFor(static::class);
     }
 }
