@@ -46,17 +46,19 @@ Every option is an interface on the subject, on a class and on an enum alike. Le
 | Option | Add to the subject | Names for `Post` |
 |--------|--------------------|------------------|
 | None | | `post` |
-| Default actions | `UsesActions` | `post:viewAny`, `post:view`, `post:create`, `post:update`, `post:delete`, `post:restore`, `post:destroy` |
+| Default actions | `UsesActions` | `post:viewAny`, `post:view`, `post:create`, `post:update`, `post:delete`, `post:restore`, `post:destroy`; without `restore` and `destroy` for a model without soft deletes, see [soft deletes](#soft-deletes) |
 | Own actions | `UsesCustomActions`, `actions()` returns `[PostAction::PUBLISH]` | `post:publish` |
-| Default actions and more | `UsesCustomActions` and `use UsesDefaultActions;`, `actions()` returns `[...self::defaultActions(), PostAction::PUBLISH]` | the default names and `post:publish` |
+| More actions | `ExtendActions`, `extendActions()` returns `[PostAction::PUBLISH]` | the default names and `post:publish` |
+| Fewer actions | `ExceptActions`, `exceptActions()` returns `[PermissionAction::CREATE]` | the default names without `post:create` |
 | Every space | `UsesSpaces`, with the space enum in the `spaces` config key | `admin:post:view`, `portal:post:view` |
 | Own spaces | `UsesCustomSpaces`, `spaces()` returns `[Space::ADMIN]` | `admin:post:view` |
+| Fewer spaces | `ExceptSpaces`, `exceptSpaces()` returns `[Space::PORTAL]` | every space but `portal` |
 | Group | `UsesGroup`, `group()` returns `'blog'` | `blog:post:view` |
 | Allowed per space | `FiltersPerSpace`, `allowedForSpace()` returns `false` for `Space::PORTAL` | `admin:post:view` only; see [allowed per space](#allowed-per-space) |
 | Own implied actions | `ImpliesActions`, `impliedActions()` | Names unchanged; see [implied actions](#implied-actions) |
 | Labels | `HasLabel`, `label()` and `description()` | Names unchanged; for admin screens |
 
-`UsesActions` and `UsesSpaces` need no methods. The default actions are the cases of the action enum in the `actions` config key, `PermissionAction` unless the app changes it. Every space is every case of the enum in the `spaces` config key. A subject only writes `actions()` or `spaces()` when it implements `UsesCustomActions` or `UsesCustomSpaces`. A subject with `UsesSpaces` but without its own spaces throws a `PermissionException` while `spaces` is `null`.
+`UsesActions` and `UsesSpaces` need no methods. `ExtendActions` and `ExceptActions` include `UsesActions`, and `ExceptSpaces` includes `UsesSpaces`, so a subject names only the refinement. They apply on top of the subject's own list too: `ExceptSpaces` next to `UsesCustomSpaces` leaves spaces out of `spaces()`. An action in both `extendActions()` and `exceptActions()` is left out. The default actions are the cases of the action enum in the `actions` config key, `PermissionAction` unless the app changes it. Every space is every case of the enum in the `spaces` config key. A subject only writes `actions()` or `spaces()` when it implements `UsesCustomActions` or `UsesCustomSpaces`. A subject with `UsesSpaces` but without its own spaces throws a `PermissionException` while `spaces` is `null`.
 
 The config adds options for every name at once: a `prefix`, the `separator` and the `normalizer`. See [installation](installation.md#config-keys).
 
@@ -145,6 +147,32 @@ enum PostAction: string implements PermissionActionEnum
     case ARCHIVE = 'archive';
 }
 ```
+
+### Soft deletes
+
+`restore` and `destroy` only mean something next to a soft delete: without one, `delete` is final. A model subject without Laravel's `SoftDeletes` trait therefore does not get them among its default actions:
+
+| Subject | Default actions |
+|---------|-----------------|
+| A model with `SoftDeletes` | all seven |
+| A model without it | `viewAny`, `view`, `create`, `update`, `delete` |
+| Any other class or enum | all seven |
+
+A model that needs them without soft deletes adds them back:
+
+```php
+final class Post extends Model implements ExtendActions, PermissionSubject, UsesSpaces
+{
+    use HasPermissionKey;
+
+    public static function extendActions(): array
+    {
+        return [PermissionAction::RESTORE, PermissionAction::DESTROY];
+    }
+}
+```
+
+`UsesCustomActions` lists its actions as they are; `self::defaultActions()` of the `UsesDefaultActions` trait follows the rule above. The `soft_delete_actions` config key lists the actions concerned; `[]` gives every subject all default actions.
 
 ### Implied actions
 

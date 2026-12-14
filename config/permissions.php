@@ -43,6 +43,19 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Soft delete actions
+    |--------------------------------------------------------------------------
+    |
+    | The default actions that only exist for a model with soft deletes. A
+    | model subject without Laravel's SoftDeletes trait does not get them, as
+    | its delete is final. Igne\Permissions\Contracts\ExtendActions adds them
+    | back for one subject. [] gives every subject all default actions.
+    |
+    */
+    'soft_delete_actions' => [PermissionAction::RESTORE, PermissionAction::DESTROY],
+
+    /*
+    |--------------------------------------------------------------------------
     | Spaces
     |--------------------------------------------------------------------------
     |

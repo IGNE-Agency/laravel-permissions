@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Igne\Permissions;
 
+use Igne\Permissions\Contracts\ExceptActions;
+use Igne\Permissions\Contracts\ExceptSpaces;
+use Igne\Permissions\Contracts\ExtendActions;
 use Igne\Permissions\Contracts\FiltersPerSpace;
 use Igne\Permissions\Contracts\ImpliesActions;
 use Igne\Permissions\Contracts\PermissionActionEnum;
@@ -103,7 +106,7 @@ final readonly class Subject
 
     /**
      * The spaces the subject's class declares, before {@see FiltersPerSpace} narrows them: its own
-     * list, every space, or none.
+     * list, every space, or none, without those of {@see ExceptSpaces}.
      *
      * @return list<SpaceEnum>
      */
@@ -111,11 +114,13 @@ final readonly class Subject
     {
         $type = $this->type();
 
-        return match (true) {
+        $spaces = match (true) {
             is_a($type, UsesCustomSpaces::class, true) => $type::spaces(),
             is_a($type, UsesSpaces::class, true) => PermissionDefaults::spaces($type),
             default => [],
         };
+
+        return is_a($type, ExceptSpaces::class, true) ? self::without($spaces, $type::exceptSpaces()) : $spaces;
     }
 
     /**
@@ -132,7 +137,8 @@ final readonly class Subject
     }
 
     /**
-     * The subject's own actions, the default actions, or none.
+     * The subject's own actions, its default actions or none, then those of {@see ExtendActions}
+     * added and those of {@see ExceptActions} left out.
      *
      * @return list<PermissionActionEnum>
      */
@@ -140,11 +146,17 @@ final readonly class Subject
     {
         $type = $this->type();
 
-        return match (true) {
+        $actions = match (true) {
             is_a($type, UsesCustomActions::class, true) => $type::actions(),
-            is_a($type, UsesActions::class, true) => PermissionDefaults::actions(),
+            is_a($type, UsesActions::class, true) => PermissionDefaults::actionsFor($type),
             default => [],
         };
+
+        if (is_a($type, ExtendActions::class, true)) {
+            $actions = [...$actions, ...self::without($type::extendActions(), $actions)];
+        }
+
+        return is_a($type, ExceptActions::class, true) ? self::without($actions, $type::exceptActions()) : $actions;
     }
 
     public function supports(PermissionActionEnum $action): bool
@@ -186,5 +198,27 @@ final readonly class Subject
         $allowed = $type::allowedForSpace($space);
 
         return \is_bool($allowed) ? $allowed : $this->case !== null && \in_array($this->case, $allowed, true);
+    }
+
+    /**
+     * The cases of the list that are not excluded, in order and each once.
+     *
+     * @template TCase of PermissionActionEnum|SpaceEnum
+     *
+     * @param  list<TCase>  $cases
+     * @param  list<TCase>  $excluded
+     * @return list<TCase>
+     */
+    private static function without(array $cases, array $excluded): array
+    {
+        $kept = [];
+
+        foreach ($cases as $case) {
+            if (! \in_array($case, $excluded, true) && ! \in_array($case, $kept, true)) {
+                $kept[] = $case;
+            }
+        }
+
+        return $kept;
     }
 }
