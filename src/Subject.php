@@ -14,6 +14,7 @@ use Igne\Permissions\Contracts\ImpliesActions;
 use Igne\Permissions\Contracts\PermissionActionEnum;
 use Igne\Permissions\Contracts\PermissionEnum;
 use Igne\Permissions\Contracts\PermissionSubject;
+use Igne\Permissions\Contracts\ResolvesScopes;
 use Igne\Permissions\Contracts\ScopeEnum;
 use Igne\Permissions\Contracts\ScopesActions;
 use Igne\Permissions\Contracts\SpaceEnum;
@@ -205,6 +206,18 @@ final readonly class Subject
         }
 
         return is_a($type, ExceptScopes::class, true) ? self::without($scopes, $type::exceptScopes()) : $scopes;
+    }
+
+    /**
+     * The model class that decides its scopes, for a scoped check or list.
+     *
+     * @return class-string<ResolvesScopes>
+     */
+    public function scopeResolver(): string
+    {
+        $type = $this->type();
+
+        return is_a($type, ResolvesScopes::class, true) ? $type : throw PermissionException::missingScopeResolver($this);
     }
 
     public function supportsScope(ScopeEnum $scope): bool

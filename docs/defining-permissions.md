@@ -216,7 +216,7 @@ enum PostAction: string implements PermissionActionEnum, ScopesActions
 
 An app's own scopes are a string-backed enum that implements `ScopeEnum`. Name it in the `scopes` config key to make it the default set, or return its cases from `scopes()` or `extendScopes()` on one model. `PermissionScope` implements `HasLabel`, so a screen can show an action label with a scope label: "Update (Only own)".
 
-Implied actions stay within their scope: `update:own` implies `view:own`.
+A plain grant covers every scope of its action, and a user holding several scopes passes when any of them passes. The model decides whether a record is in a scope through `ResolvesScopes`; see [scopes through the Gate](checking-permissions.md#scopes-through-the-gate) and [filtering lists](checking-permissions.md#filtering-lists). Implied actions stay within their scope: `update:own` implies `view:own`.
 
 ### Implied actions
 
