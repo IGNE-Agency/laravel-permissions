@@ -15,11 +15,12 @@ use Igne\Permissions\Contracts\ScopeEnum;
 final readonly class NameVariants
 {
     /**
-     * @param  list<ScopeEnum>|null  $scopes  the scopes whose names are included; null for every scope
+     * @param  list<ScopeEnum>  $scopes  the scopes whose names are included; unused when every scope is
      */
     private function __construct(
         private bool $includesPlain,
-        private ?array $scopes,
+        private bool $includesEveryScope,
+        private array $scopes,
     ) {}
 
     /**
@@ -27,7 +28,7 @@ final readonly class NameVariants
      */
     public static function all(): self
     {
-        return new self(true, null);
+        return new self(true, true, []);
     }
 
     /**
@@ -35,7 +36,7 @@ final readonly class NameVariants
      */
     public static function plain(): self
     {
-        return new self(true, []);
+        return new self(true, false, []);
     }
 
     /**
@@ -45,7 +46,7 @@ final readonly class NameVariants
      */
     public static function scoped(array $scopes): self
     {
-        return new self(false, $scopes);
+        return new self(false, false, $scopes);
     }
 
     /**
@@ -57,6 +58,6 @@ final readonly class NameVariants
             return $this->includesPlain;
         }
 
-        return $this->scopes === null || \in_array($scope, $this->scopes, true);
+        return $this->includesEveryScope || \in_array($scope, $this->scopes, true);
     }
 }

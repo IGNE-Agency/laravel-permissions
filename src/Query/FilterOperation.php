@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Igne\Permissions\Query;
 
-use Igne\Permissions\Contracts\PermissionActionEnum;
 use Igne\Permissions\NameVariants;
+use Igne\Permissions\SelectedActions;
 
 /**
  * A recorded onlyAction(), exceptAction(), onlyScope() or exceptScope() call, which applies to
@@ -16,12 +16,12 @@ use Igne\Permissions\NameVariants;
 final readonly class FilterOperation
 {
     /**
-     * @param  list<PermissionActionEnum>|null  $actions  the actions it matches; null for every action
+     * @param  SelectedActions  $actions  the actions it matches
      * @param  NameVariants  $variants  the names of those actions it matches
      */
     public function __construct(
         public bool $isOnly,
-        public ?array $actions,
+        public SelectedActions $actions,
         public NameVariants $variants,
     ) {}
 }

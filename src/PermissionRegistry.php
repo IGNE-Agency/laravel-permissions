@@ -159,14 +159,13 @@ final class PermissionRegistry
     }
 
     /**
-     * The names of one subject in a space: the given actions, or all of its actions when null. Per
-     * action the plain name comes first, then a name per scope when the action is scoped. A subject
-     * without actions renders once. Empty when the subject does not render in the space.
+     * The names of one subject in a space for the selected actions. Per action the plain name comes
+     * first, then a name per scope when the action is scoped. A subject without actions renders
+     * once. Empty when the subject does not render in the space.
      *
-     * @param  list<PermissionActionEnum>|null  $actions
      * @return list<string>
      */
-    public function namesOf(Subject $subject, ?array $actions, ?SpaceEnum $space, NameVariants $variants): array
+    public function namesOf(Subject $subject, SelectedActions $actions, ?SpaceEnum $space, NameVariants $variants): array
     {
         if (! $subject->rendersIn($space)) {
             return [];
@@ -176,7 +175,7 @@ final class PermissionRegistry
             return $variants->includes(null) ? [$this->name($subject, null, $space)] : [];
         }
 
-        return array_values(collect($actions ?? $subject->actions())
+        return array_values(collect($actions->of($subject))
             ->flatMap(fn (PermissionActionEnum $action): array => array_map(
                 fn (?ScopeEnum $scope): string => $this->name($subject, $action, $space, $scope),
                 array_values(array_filter(self::variantsOf($subject, $action), $variants->includes(...))),
@@ -192,7 +191,7 @@ final class PermissionRegistry
      */
     public function spaceNames(?SpaceEnum $space): array
     {
-        $names = collect($this->subjects)->flatMap(fn (Subject $subject): array => $this->namesOf($subject, null, $space, NameVariants::all()));
+        $names = collect($this->subjects)->flatMap(fn (Subject $subject): array => $this->namesOf($subject, SelectedActions::every(), $space, NameVariants::all()));
 
         if ($space !== null) {
             $names->push($this->accessName($space));

@@ -163,7 +163,7 @@ final class PermissionQuery implements Countable, IteratorAggregate
      */
     public function onlyScope(ScopeEnum|array $scopes): self
     {
-        return $this->withFilter(new FilterOperation(true, null, NameVariants::scoped($this->scopeList($scopes))));
+        return $this->withFilter(new FilterOperation(true, SelectedActions::every(), NameVariants::scoped($this->scopeList($scopes))));
     }
 
     /**
@@ -173,7 +173,7 @@ final class PermissionQuery implements Countable, IteratorAggregate
      */
     public function exceptScope(ScopeEnum|array $scopes): self
     {
-        return $this->withFilter(new FilterOperation(false, null, NameVariants::scoped($this->scopeList($scopes))));
+        return $this->withFilter(new FilterOperation(false, SelectedActions::every(), NameVariants::scoped($this->scopeList($scopes))));
     }
 
     /**
@@ -281,7 +281,7 @@ final class PermissionQuery implements Countable, IteratorAggregate
             $names = match (true) {
                 ! $operation->isOnly => $names->diff($selectedNames),
                 $restrict => $names->merge($selectedNames),
-                default => $names->diff($this->registry->namesOf($selected->subject, null, $space, NameVariants::all()))->merge($selectedNames),
+                default => $names->diff($this->registry->namesOf($selected->subject, SelectedActions::every(), $space, NameVariants::all()))->merge($selectedNames),
             };
         }
 
@@ -296,10 +296,10 @@ final class PermissionQuery implements Countable, IteratorAggregate
     private function filteredNames(FilterOperation $filter, ?SpaceEnum $space): array
     {
         return array_values(collect($this->registry->subjects())
-            ->reject(static fn (Subject $subject): bool => $filter->actions !== null && $subject->actions() === [])
+            ->reject(static fn (Subject $subject): bool => ! $filter->actions->isEvery() && $subject->actions() === [])
             ->flatMap(fn (Subject $subject): array => $this->registry->namesOf(
                 $subject,
-                $filter->actions === null ? null : self::actionsOf($subject, $filter->actions),
+                $filter->actions->forSubject($subject),
                 $space,
                 $filter->variants,
             ))
@@ -314,31 +314,15 @@ final class PermissionQuery implements Countable, IteratorAggregate
      */
     private function selectedIn(SelectionOperation $operation, ?SpaceEnum $space): array
     {
-        $bareActions = $operation->selection->bareActions;
+        $bareActions = SelectedActions::fromList($operation->selection->bareActions);
 
         $selection = collect($this->registry->subjects())
             ->filter(static fn (Subject $subject): bool => $subject->rendersIn($space))
-            ->map(static fn (Subject $subject): SelectedSubject => new SelectedSubject($subject, self::actionsOf($subject, $bareActions)))
-            ->reject(static fn (SelectedSubject $bare): bool => $bare->actions === [])
+            ->map(static fn (Subject $subject): SelectedSubject => new SelectedSubject($subject, $bareActions->forSubject($subject)))
+            ->reject(static fn (SelectedSubject $bare): bool => $bare->actions->isNone())
             ->reduce(static fn (Selection $selection, SelectedSubject $bare): Selection => $selection->withSubject($bare), $operation->selection);
 
         return array_values($selection->subjectsById);
-    }
-
-    /**
-     * The actions of the list the subject lists; null, every action, for {@see PermissionAction::ALL}
-     * on a subject with actions.
-     *
-     * @param  list<PermissionActionEnum>  $actions
-     * @return list<PermissionActionEnum>|null
-     */
-    private static function actionsOf(Subject $subject, array $actions): ?array
-    {
-        if (collect($actions)->contains(PermissionDefaults::isShorthand(...))) {
-            return $subject->actions() === [] ? [] : null;
-        }
-
-        return array_values(array_filter($actions, $subject->supports(...)));
     }
 
     /**
@@ -371,15 +355,15 @@ final class PermissionQuery implements Countable, IteratorAggregate
     private function entry(mixed $item, int|string $key, ?array $sharedActions, ?array $scopes): SelectedSubject|PermissionActionEnum
     {
         if (\is_int($key) && ! $item instanceof PermissionActionEnum && ! \is_array($item)) {
-            return $this->subjectWithActions($item, $sharedActions, $scopes);
+            return $this->subjectWithActions($item, $sharedActions === null ? SelectedActions::every() : SelectedActions::fromList($sharedActions), $scopes);
         }
 
         $this->assertNoSharedActions($sharedActions);
 
         return match (true) {
-            \is_string($key) => $this->subjectWithActions($key, $this->actionList($item), $scopes),
+            \is_string($key) => $this->subjectWithActions($key, SelectedActions::fromList($this->actionList($item)), $scopes),
             $item instanceof PermissionActionEnum => $this->listedAction($item),
-            \is_array($item) => $this->subjectWithActions($item[0] ?? null, $this->actionList($item[1] ?? null), $scopes),
+            \is_array($item) => $this->subjectWithActions($item[0] ?? null, SelectedActions::fromList($this->actionList($item[1] ?? null)), $scopes),
             default => throw PermissionException::invalidSelection('expected a subject, an action, a [subject, actions] pair or a keyed entry'),
         };
     }
@@ -388,14 +372,12 @@ final class PermissionQuery implements Countable, IteratorAggregate
      * A subject with the actions selected for it; {@see PermissionAction::ALL} selects every action.
      * With scopes, the subject must have each of them, and each listed action must be scoped.
      *
-     * @param  list<PermissionActionEnum>|null  $actions
      * @param  list<ScopeEnum>|null  $scopes
      */
-    private function subjectWithActions(mixed $input, ?array $actions, ?array $scopes): SelectedSubject
+    private function subjectWithActions(mixed $input, SelectedActions $actions, ?array $scopes): SelectedSubject
     {
         $subject = $this->registry->subject($input);
-        $actions = $actions === null ? null : self::actionsOrEvery($actions);
-        $unsupported = collect($actions ?? [])->first(static fn (PermissionActionEnum $action): bool => ! $subject->supports($action));
+        $unsupported = $actions->firstListed(static fn (PermissionActionEnum $action): bool => ! $subject->supports($action));
 
         if ($unsupported !== null) {
             throw PermissionException::unsupportedAction($subject, $unsupported);
@@ -407,22 +389,13 @@ final class PermissionQuery implements Countable, IteratorAggregate
             throw PermissionException::unsupportedScope($subject, $unsupportedScope);
         }
 
-        $unscoped = $scopes === null ? null : collect($actions ?? [])->first(static fn (PermissionActionEnum $action): bool => ! $subject->isScoped($action));
+        $unscoped = $scopes === null ? null : $actions->firstListed(static fn (PermissionActionEnum $action): bool => ! $subject->isScoped($action));
 
         if ($unscoped !== null) {
             throw PermissionException::unscopedAction($subject, $unscoped);
         }
 
         return new SelectedSubject($subject, $actions);
-    }
-
-    /**
-     * @param  list<PermissionActionEnum>  $actions
-     * @return list<PermissionActionEnum>|null
-     */
-    private static function actionsOrEvery(array $actions): ?array
-    {
-        return collect($actions)->contains(PermissionDefaults::isShorthand(...)) ? null : $actions;
     }
 
     private function listedAction(PermissionActionEnum $action): PermissionActionEnum
@@ -458,12 +431,9 @@ final class PermissionQuery implements Countable, IteratorAggregate
             ->all());
     }
 
-    /**
-     * @return list<PermissionActionEnum>|null
-     */
-    private function filterActions(mixed $actions): ?array
+    private function filterActions(mixed $actions): SelectedActions
     {
-        return self::actionsOrEvery($this->actionList($actions));
+        return SelectedActions::fromList($this->actionList($actions));
     }
 
     /**
