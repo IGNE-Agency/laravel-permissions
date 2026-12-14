@@ -80,6 +80,58 @@ permissions()->in(Space::ADMIN)->only([
 
 When the same subject appears twice in one list, its actions are added together.
 
+## Scoped names
+
+For a model with [scopes](defining-permissions.md#scopes), a whole list holds every plain and every scoped name. `only()`, `except()`, `onlyFor()` and `exceptFor()` take the scopes as a third argument, one scope or a list:
+
+```php
+permissions()->in(Space::ADMIN)->only(Post::class, PermissionAction::UPDATE)->names();
+// ['admin:post:update']
+
+permissions()->in(Space::ADMIN)->only(Post::class, PermissionAction::UPDATE, PermissionScope::OWN)->names();
+// ['admin:post:update:own']
+
+permissions()->in(Space::ADMIN)->only(Post::class, null, [PermissionScope::OWN, PermissionScope::RELATED])->names();
+// every scoped post name, without the plain ones
+
+permissions()->in(Space::ADMIN)->except(Post::class, PermissionAction::UPDATE)->names();
+// every admin name without 'admin:post:update', 'admin:post:update:own' and 'admin:post:update:related'
+
+permissions()->in(Space::ADMIN)->except(Post::class, PermissionAction::UPDATE, PermissionScope::OWN)->names();
+// every admin name without 'admin:post:update:own'
+```
+
+Without scopes, `only()` selects the plain names and `except()` removes the plain names with every scoped one, so `except(Post::class)` leaves no post name behind. With scopes, both touch only those scoped names. A scope the subject does not have, or a scope next to an action that is not scoped, throws.
+
+## Every action at once
+
+`PermissionAction::ALL` stands for every action of the subject, in a selection only. With scopes it stands for every scoped action:
+
+```php
+permissions()->in(Space::ADMIN)->only(Post::class, PermissionAction::ALL, PermissionScope::OWN)->names();
+// ['admin:post:viewAny:own', 'admin:post:view:own', 'admin:post:update:own', 'admin:post:delete:own', …]
+```
+
+It is expanded when the list is built and never stored, so a role never silently gains an action added later.
+
+## Filters
+
+`onlyAction()`, `exceptAction()`, `onlyScope()` and `exceptScope()` filter across every subject:
+
+| Call | Effect |
+|------|--------|
+| `->onlyAction(PermissionAction::UPDATE)` | Keeps the plain and scoped names of these actions |
+| `->exceptAction(PermissionAction::DESTROY)` | Removes the plain and scoped names of these actions |
+| `->onlyScope(PermissionScope::OWN)` | Keeps the scoped names of these scopes |
+| `->exceptScope(PermissionScope::RELATED)` | Removes the scoped names of these scopes |
+
+```php
+permissions()->in(Space::PORTAL)->onlyScope(PermissionScope::OWN)->exceptAction(PermissionAction::DELETE)->names();
+// every 'own' name in the portal, without the delete ones
+```
+
+Each takes one action or scope, or a list. They apply in the order written, like `only()` and `except()`; as the first call they start from the whole space. `only(PermissionAction::VIEW)` keeps its meaning: it adds the plain `view` name of every subject.
+
 A subject that the space does not have selects nothing: `permissions()->in(Space::PORTAL)->only(Comment::class)->names()` is `[]`.
 
 ## Combining calls
@@ -167,5 +219,6 @@ A `PermissionException`, at the call that receives the bad input:
 - `in([])`, or `only([])` and `except([])`;
 - a subject that is neither discovered nor listed in the config, or a value that is not a subject;
 - an action the subject does not list, or actions for a subject without actions;
+- a scope the subject does not have, or a scope with an action that is not scoped;
 - an action on its own that no subject lists;
 - a second argument next to an action on its own, a pair or a keyed list.

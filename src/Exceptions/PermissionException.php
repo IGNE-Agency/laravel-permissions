@@ -6,6 +6,8 @@ namespace Igne\Permissions\Exceptions;
 
 use Igne\Permissions\Contracts\PermissionActionEnum;
 use Igne\Permissions\Contracts\ResolvesRolePermissions;
+use Igne\Permissions\Contracts\ResolvesScopes;
+use Igne\Permissions\Contracts\ScopeEnum;
 use Igne\Permissions\Contracts\SpaceEnum;
 use Igne\Permissions\Subject;
 use LogicException;
@@ -89,6 +91,57 @@ final class PermissionException extends LogicException
             $subject->type(),
             $action->value,
             $implied->value,
+        ));
+    }
+
+    public static function scopesNeedModel(Subject $subject): self
+    {
+        return new self(\sprintf(
+            'Permission subject [%s] uses scopes, but only an Eloquent model can: the record decides whether it is in a scope.',
+            $subject->id(),
+        ));
+    }
+
+    /**
+     * @param  string  $usedIn  where it was passed, as in "action()" or "the actions of [App\Models\Post]"
+     */
+    public static function shorthandAction(string $usedIn): self
+    {
+        return new self(\sprintf(
+            'Action [all] is a shorthand for permission lists only and never one of a subject\'s actions; it cannot be used in %s.',
+            $usedIn,
+        ));
+    }
+
+    public static function unsupportedScope(Subject $subject, ScopeEnum $scope): self
+    {
+        if ($subject->scopes() === []) {
+            return new self(\sprintf('Permission subject [%s] does not use scopes; implement UsesScopes on it.', $subject->id()));
+        }
+
+        return new self(\sprintf(
+            'Permission subject [%s] does not support scope [%s]. Its scopes are: %s.',
+            $subject->id(),
+            $scope->value,
+            implode(', ', array_map(static fn (ScopeEnum $supported): string => (string) $supported->value, $subject->scopes())),
+        ));
+    }
+
+    public static function unscopedAction(Subject $subject, PermissionActionEnum $action): self
+    {
+        return new self(\sprintf(
+            'Action [%s] of permission subject [%s] is not scoped, so it has no scoped names.',
+            $action->value,
+            $subject->id(),
+        ));
+    }
+
+    public static function missingScopeResolver(Subject $subject): self
+    {
+        return new self(\sprintf(
+            'Permission subject [%s] uses scopes, so a scoped check or list needs it to implement %s.',
+            $subject->id(),
+            ResolvesScopes::class,
         ));
     }
 }

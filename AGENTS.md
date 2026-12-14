@@ -73,3 +73,4 @@
 - Checks: `composer lint` (Pint), `composer analyse` (PHPStan, level max, no baseline) and `composer test` (PHPUnit on Orchestra Testbench). Done means all three pass.
 - Generated permission names are stored data in every installing app. Any change to an output string is a breaking change and needs a major version.
 - Docs live in `docs/` and ship with the package. Each feature's doc is written in the PR that adds the feature and is linked from `README.md`.
+- Data with more than one field that moves between methods is a `final readonly` DTO marked `@internal`, never an array shape (`array{...}` or `@phpstan-type`). A value that has to mean "all", "none" or "only these" gets a value object with named constructors (see `NameVariants`), not `null` or a `null` inside a list.

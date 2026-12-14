@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace Igne\Permissions\Tests;
 
+use Igne\Permissions\Contracts\PermissionActionEnum;
 use Igne\Permissions\Exceptions\PermissionException;
 use Igne\Permissions\PermissionAction;
+use Igne\Permissions\PermissionDefaults;
 use Igne\Permissions\PermissionQuery;
 use Igne\Permissions\Permissions;
+use Igne\Permissions\PermissionScope;
 use Igne\Permissions\Tests\Fixtures\TestCustomAction;
 use Igne\Permissions\Tests\Fixtures\TestExportReports;
 use Igne\Permissions\Tests\Fixtures\TestGuardPermission;
@@ -15,6 +18,8 @@ use Igne\Permissions\Tests\Fixtures\TestPost;
 use Igne\Permissions\Tests\Fixtures\TestResourcePermission;
 use Igne\Permissions\Tests\Fixtures\TestSettingPermission;
 use Igne\Permissions\Tests\Fixtures\TestSpace;
+use Igne\Permissions\Tests\Fixtures\TestTicket;
+use Illuminate\Support\Facades\Config;
 use ReflectionMethod;
 
 /**
@@ -316,14 +321,174 @@ final class PermissionQueryTest extends PermissionTestCase
         (new ReflectionMethod(PermissionQuery::class, 'only'))->invoke(permissions()->in(TestSpace::ADMIN), 'user');
     }
 
+    public function test_only_without_scopes_adds_the_plain_names(): void
+    {
+        $this->registerTicket();
+
+        $this->assertSame(['portal:testTicket:update'], permissions()->in(TestSpace::PORTAL)->only(TestTicket::class, PermissionAction::UPDATE)->names());
+        $this->assertSame(
+            ['portal:testTicket:viewAny', 'portal:testTicket:view', 'portal:testTicket:create', 'portal:testTicket:update', 'portal:testTicket:delete'],
+            permissions()->in(TestSpace::PORTAL)->only(TestTicket::class)->names(),
+        );
+    }
+
+    public function test_only_with_scopes_adds_those_scoped_names(): void
+    {
+        $this->registerTicket();
+
+        $this->assertSame(['portal:testTicket:update:own'], permissions()->in(TestSpace::PORTAL)->only(TestTicket::class, PermissionAction::UPDATE, PermissionScope::OWN)->names());
+        $this->assertSame(
+            ['portal:testTicket:view:own', 'portal:testTicket:view:related'],
+            permissions()->in(TestSpace::PORTAL)->only(TestTicket::class, PermissionAction::VIEW, [PermissionScope::OWN, PermissionScope::RELATED])->names(),
+        );
+        $this->assertSame(
+            ['portal:testTicket:view:related', 'portal:testTicket:update:related'],
+            permissions()->in(TestSpace::PORTAL)->only([PermissionAction::VIEW, PermissionAction::UPDATE], null, PermissionScope::RELATED)->names(),
+        );
+    }
+
+    public function test_except_without_scopes_removes_the_plain_and_every_scoped_name(): void
+    {
+        $this->registerTicket();
+
+        $names = permissions()->in(TestSpace::PORTAL)->except(TestTicket::class, PermissionAction::UPDATE)->names();
+
+        $this->assertNotContains('portal:testTicket:update', $names);
+        $this->assertNotContains('portal:testTicket:update:own', $names);
+        $this->assertNotContains('portal:testTicket:update:related', $names);
+        $this->assertContains('portal:testTicket:view:own', $names);
+        $this->assertSame([], permissions()->in(TestSpace::PORTAL)->except(TestTicket::class)->onlyScope(PermissionScope::OWN)->names());
+    }
+
+    public function test_except_with_scopes_removes_only_those_scoped_names(): void
+    {
+        $this->registerTicket();
+
+        $names = permissions()->in(TestSpace::PORTAL)->except(TestTicket::class, PermissionAction::UPDATE, PermissionScope::OWN)->names();
+
+        $this->assertNotContains('portal:testTicket:update:own', $names);
+        $this->assertContains('portal:testTicket:update', $names);
+        $this->assertContains('portal:testTicket:update:related', $names);
+    }
+
+    public function test_only_for_and_except_for_take_scopes(): void
+    {
+        $this->registerTicket();
+
+        $this->assertSame(
+            ['backend:testTicket:view:own', 'portal:testTicket:view:related'],
+            permissions()->in([TestSpace::ADMIN, TestSpace::PORTAL])
+                ->onlyFor(TestSpace::ADMIN, TestTicket::class, PermissionAction::VIEW, PermissionScope::OWN)
+                ->onlyFor(TestSpace::PORTAL, TestTicket::class, PermissionAction::VIEW, [PermissionScope::OWN, PermissionScope::RELATED])
+                ->exceptFor(TestSpace::PORTAL, TestTicket::class, PermissionAction::VIEW, PermissionScope::OWN)
+                ->names(),
+        );
+    }
+
+    public function test_the_all_shorthand_selects_every_action_or_every_scoped_action(): void
+    {
+        $this->registerTicket();
+
+        $this->assertSame(
+            permissions()->in(TestSpace::PORTAL)->only(TestTicket::class)->names(),
+            permissions()->in(TestSpace::PORTAL)->only(TestTicket::class, PermissionAction::ALL)->names(),
+        );
+        $this->assertSame(
+            ['portal:testTicket:viewAny:own', 'portal:testTicket:view:own', 'portal:testTicket:update:own', 'portal:testTicket:delete:own'],
+            permissions()->in(TestSpace::PORTAL)->only(TestTicket::class, PermissionAction::ALL, PermissionScope::OWN)->names(),
+        );
+        $this->assertSame(
+            ['portal:testTicket:viewAny:own', 'portal:testTicket:view:own', 'portal:testTicket:update:own', 'portal:testTicket:delete:own'],
+            permissions()->in(TestSpace::PORTAL)->only([[TestTicket::class, PermissionAction::ALL]], null, PermissionScope::OWN)->names(),
+        );
+        $this->assertSame(['portal:manageAccount', 'portal:access'], permissions()->in(TestSpace::PORTAL)->except(PermissionAction::ALL)->names());
+        $this->assertSame(
+            [...$this->postNames('portal'), 'portal:testTicket:viewAny', 'portal:testTicket:view', 'portal:testTicket:create', 'portal:testTicket:update', 'portal:testTicket:delete'],
+            permissions()->in(TestSpace::PORTAL)->only(PermissionAction::ALL)->names(),
+        );
+    }
+
+    public function test_scopes_on_an_unscoped_action_are_rejected(): void
+    {
+        $this->registerTicket();
+
+        $this->expectException(PermissionException::class);
+        $this->expectExceptionMessage('is not scoped');
+
+        permissions()->in(TestSpace::PORTAL)->only(TestTicket::class, PermissionAction::CREATE, PermissionScope::OWN);
+    }
+
+    public function test_scopes_on_a_subject_without_them_are_rejected(): void
+    {
+        $this->expectException(PermissionException::class);
+        $this->expectExceptionMessage('does not use scopes');
+
+        permissions()->in(TestSpace::PORTAL)->only(TestPost::class, PermissionAction::VIEW, PermissionScope::OWN);
+    }
+
+    public function test_only_action_and_only_scope_narrow_the_list(): void
+    {
+        $this->registerTicket();
+
+        $this->assertSame(
+            ['portal:testPost:update', 'portal:testTicket:update', 'portal:testTicket:update:own', 'portal:testTicket:update:related'],
+            permissions()->in(TestSpace::PORTAL)->onlyAction(PermissionAction::UPDATE)->names(),
+        );
+        $this->assertSame(
+            ['portal:testTicket:viewAny:own', 'portal:testTicket:view:own', 'portal:testTicket:update:own', 'portal:testTicket:delete:own'],
+            permissions()->in(TestSpace::PORTAL)->onlyScope(PermissionScope::OWN)->names(),
+        );
+        $this->assertSame(
+            ['portal:testTicket:update:own'],
+            permissions()->in(TestSpace::PORTAL)->onlyScope(PermissionScope::OWN)->onlyAction(PermissionAction::UPDATE)->names(),
+        );
+    }
+
+    public function test_except_action_and_except_scope_remove_from_the_whole_list(): void
+    {
+        $this->registerTicket();
+
+        $this->assertSame(
+            ['portal:manageAccount', 'portal:testPost:viewAny', 'portal:testPost:view', 'portal:testPost:create', 'portal:testPost:update', 'portal:testPost:restore', 'portal:testPost:destroy',
+                'portal:testTicket:viewAny', 'portal:testTicket:viewAny:own', 'portal:testTicket:view', 'portal:testTicket:view:own', 'portal:testTicket:create', 'portal:testTicket:update', 'portal:testTicket:update:own', 'portal:access'],
+            permissions()->in(TestSpace::PORTAL)->exceptAction(PermissionAction::DELETE)->exceptScope(PermissionScope::RELATED)->names(),
+        );
+    }
+
+    public function test_filters_apply_in_the_order_written(): void
+    {
+        $this->registerTicket();
+
+        $this->assertSame(
+            ['portal:testTicket:update', 'portal:testTicket:update:own'],
+            permissions()->in(TestSpace::PORTAL)->only(TestTicket::class, PermissionAction::UPDATE)->only(TestTicket::class, PermissionAction::UPDATE, PermissionScope::OWN)->onlyAction(PermissionAction::UPDATE)->names(),
+        );
+        $this->assertSame(
+            ['portal:testTicket:update:related'],
+            permissions()->in(TestSpace::PORTAL)->onlyAction(PermissionAction::UPDATE)->except(TestPost::class)->exceptScope(PermissionScope::OWN)->except(TestTicket::class, PermissionAction::UPDATE)->only(TestTicket::class, PermissionAction::UPDATE, PermissionScope::RELATED)->names(),
+        );
+    }
+
+    public function test_a_bare_action_still_adds_only_its_plain_names(): void
+    {
+        $this->registerTicket();
+
+        $this->assertSame(['portal:testPost:view', 'portal:testTicket:view'], permissions()->in(TestSpace::PORTAL)->only(PermissionAction::VIEW)->names());
+    }
+
+    private function registerTicket(): void
+    {
+        Config::set('permissions.subjects', [...Config::array('permissions.subjects'), TestTicket::class]);
+    }
+
     /**
      * @return list<string>
      */
     private function postNames(string $prefix): array
     {
         return array_map(
-            static fn (PermissionAction $action): string => $prefix.':testPost:'.$action->value,
-            PermissionAction::cases(),
+            static fn (PermissionActionEnum $action): string => $prefix.':testPost:'.$action->value,
+            PermissionDefaults::actions(),
         );
     }
 }

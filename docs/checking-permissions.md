@@ -48,6 +48,62 @@ A guest is denied. Route middleware keeps the placeholder as a fixed string, so 
 Route::get('/posts', PostIndexController::class)->middleware('can:'.permission()->viewAny(Post::class));
 ```
 
+## Scopes through the Gate
+
+For a model with [scopes](defining-permissions.md#scopes), check the plain name and pass the model:
+
+```php
+public function update(User $user, Post $post): bool
+{
+    return $user->can(permission()->update($post), $post);
+}
+```
+
+The check passes when the user holds `admin:post:update`, or holds `admin:post:update:own` and owns this post, or holds `admin:post:update:related` and is related to it. A plain grant covers every scope. The scopes do not overlap: a user who holds both `own` and `related` passes when either passes. The model decides through `ResolvesScopes`:
+
+```php
+final class Post extends Model implements PermissionSubject, ResolvesScopes, UsesScopes, UsesSpaces
+{
+    use AuthorizesQueries;
+    use HasPermissionKey;
+
+    public function isInScope(ScopeEnum $scope, Authorizable $user): bool
+    {
+        return match ($scope) {
+            PermissionScope::OWN => $this->author()->is($user),
+            PermissionScope::RELATED => $this->team->members()->whereKey($user->getKey())->exists(),
+        };
+    }
+
+    public static function whereInScope(Builder $query, ScopeEnum $scope, Authorizable $user): Builder
+    {
+        return match ($scope) {
+            PermissionScope::OWN => $query->whereBelongsTo($user, 'author'),
+            PermissionScope::RELATED => $query->whereHas('team.members', fn (Builder $members) => $members->whereKey($user->getKey())),
+        };
+    }
+}
+```
+
+Without the model, a scoped grant counts for `viewAny` only, as the list it opens is filtered by `whereAuthorized()` below. Every other action needs the model: `$user->can(permission()->update(Post::class))` is denied to a user who holds only `update:own`. A scoped check on a model without `ResolvesScopes` throws a `PermissionException`.
+
+## Filtering lists
+
+The `AuthorizesQueries` trait gives the model the `whereAuthorized()` scope, which filters by the same rule as the single-record check:
+
+```php
+Post::query()->whereAuthorized($user, PermissionAction::VIEW_ANY)->paginate();
+```
+
+| The user holds | Rows |
+|----------------|------|
+| `admin:post:viewAny` | Every post, no filter |
+| `admin:post:viewAny:own` | The posts `whereInScope(PermissionScope::OWN, …)` matches |
+| `…:viewAny:own` and `…:viewAny:related` | Both, ORed |
+| None of them | None |
+
+The names are built without `in()`, so the user's spaces apply as for every check: a user in two spaces gets the scopes of both.
+
 ## Space access on a route group
 
 `EnsureSpaceAccess` lets a request through only for a user who holds the `access` permission of one of the given spaces, such as the spaces a single-page app serves while an admin panel has its own:
@@ -76,22 +132,30 @@ When the space is not the user's own, name it: `$user->can(permission()->in(Spac
 
 ## Rules the Gate applies
 
-Three `Gate::before` hooks run ahead of any callback that grants, Spatie's or the app's own. Each steps aside for a name it has no rule for:
+Four `Gate::before` hooks run ahead of any callback that grants, Spatie's or the app's own. Each steps aside for a name it has no rule for:
 
 1. **Space access**: in a space that requires access (every space, by default), a name is denied unless the user also holds the space's `access`.
 2. **The placeholder**: replaced by the user's space, as above.
-3. **Implied actions**: a name is granted when the user holds a name that implies it, such as `admin:post:update` for `admin:post:view` with the default config.
+3. **Scopes**: a plain name is granted when the user holds one of its scoped names and the model passed to the check is in that scope, as above.
+4. **Implied actions**: a name is granted when the user holds a name that implies it, such as `admin:post:update` for `admin:post:view` with the default config. Within a scope too: `update:own` implies `view:own`, so `$user->can(permission()->view($post), $post)` passes for the author who holds only `update:own`.
 
 Both rules are configured in `config/permissions.php` and can be overridden per space enum or per subject; see [spaces that require access](defining-permissions.md#spaces-that-require-access) and [implied actions](defining-permissions.md#implied-actions).
 
-The extra checks go through the Gate too, so revocations apply to them. Spatie's direct methods, in an app on Spatie, see only the stored names.
+The extra checks go through the Gate too, so revocations apply to them. Spatie's direct methods, in an app on Spatie, see only the stored names: holding `admin:post:update` does not make `hasPermissionTo('admin:post:update:own')` true, and holding `update:own` does not make `hasPermissionTo('admin:post:update')` true for any post.
 
 ## What the package decides and what a policy decides
 
-The subjects say which permissions exist and which grant which, about kinds of things. Whether a user may change one particular post, because they wrote it or belong to its team, belongs in the policy:
+The subjects say which permissions exist and which grant which. Whether a record is a user's own or related to them is answered once, by the model's `ResolvesScopes`, and a role decides per scope whether that is enough:
 
 ```php
-return $user->can(permission()->update($post)) && $post->author()->is($user);
+// Editors may update every post, authors only their own: the role holds 'admin:post:update' or 'admin:post:update:own'.
+return $user->can(permission()->update($post), $post);
+```
+
+A rule that is not about a scope, such as a post that is locked once published, stays in the policy next to the check:
+
+```php
+return ! $post->isLocked() && $user->can(permission()->update($post), $post);
 ```
 
 ## Revoking and the permission cache
@@ -108,5 +172,7 @@ In an app on Spatie: Spatie caches permissions for 24 hours and flushes the cach
 | With Spatie, a placeholder name in one of its direct methods | Spatie's `PermissionDoesNotExist` |
 | A name in a space that requires access, without that `access` | Denied, 403 from the middlewares |
 | An implied action the subject does not list | `PermissionException` |
+| A scoped check or `whereAuthorized()` on a model without `ResolvesScopes` | `PermissionException` |
+| A scoped grant and a check without the model, for any action but `viewAny` | Denied |
 
 A placeholder check evaluates twice, so `GateEvaluated` events and `Gate::after` callbacks see `{space}:post:view` and then `admin:post:view`.

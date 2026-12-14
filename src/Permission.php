@@ -7,6 +7,7 @@ namespace Igne\Permissions;
 use Igne\Permissions\Contracts\PermissionActionEnum;
 use Igne\Permissions\Contracts\PermissionEnum;
 use Igne\Permissions\Contracts\PermissionSubject;
+use Igne\Permissions\Contracts\ScopeEnum;
 use Igne\Permissions\Contracts\SpaceEnum;
 use Igne\Permissions\Exceptions\PermissionException;
 
@@ -19,6 +20,9 @@ use Igne\Permissions\Exceptions\PermissionException;
  * space would be; Laravel's Gate fills in the checked user's space. Seeding, granting and Spatie's
  * direct model methods need in($space).
  *
+ * scoped() narrows the name to one scope, as in "supplier:product:update:own"; it combines with
+ * in() in either order.
+ *
  * Every terminal checks the subject's own action list first: an action it does not list throws, as
  * does name() on a subject that uses actions.
  */
@@ -27,6 +31,7 @@ final class Permission
     public function __construct(
         private readonly PermissionRegistry $registry,
         private readonly ?SpaceEnum $space = null,
+        private readonly ?ScopeEnum $scope = null,
     ) {}
 
     /**
@@ -34,7 +39,15 @@ final class Permission
      */
     public function in(SpaceEnum $space): self
     {
-        return new self($this->registry, $space);
+        return new self($this->registry, $space, $this->scope);
+    }
+
+    /**
+     * Build the name of an action narrowed to one scope, as in "…:update:own".
+     */
+    public function scoped(ScopeEnum $scope): self
+    {
+        return new self($this->registry, $this->space, $scope);
     }
 
     /**
@@ -42,6 +55,8 @@ final class Permission
      */
     public function access(): string
     {
+        $this->assertUnscoped('access()');
+
         if ($this->space === null) {
             throw PermissionException::invalidSelection('access() needs a space; call in() first');
         }
@@ -112,13 +127,17 @@ final class Permission
      */
     public function action(PermissionActionEnum $action, string|PermissionSubject|PermissionEnum $subject): string
     {
+        if (PermissionDefaults::isShorthand($action)) {
+            throw PermissionException::shorthandAction('action()');
+        }
+
         $resolved = $this->subject($subject);
 
         if (! $resolved->supports($action)) {
             throw PermissionException::unsupportedAction($resolved, $action);
         }
 
-        return $this->registry->name($resolved, $action, $this->space);
+        return $this->registry->name($resolved, $action, $this->space, $this->scope);
     }
 
     /**
@@ -142,6 +161,8 @@ final class Permission
      */
     public function name(string|PermissionSubject|PermissionEnum $subject): string
     {
+        $this->assertUnscoped('name()');
+
         $resolved = $this->subject($subject);
 
         if ($resolved->actions() !== []) {
@@ -149,6 +170,13 @@ final class Permission
         }
 
         return $this->registry->name($resolved, null, $this->space);
+    }
+
+    private function assertUnscoped(string $method): void
+    {
+        if ($this->scope !== null) {
+            throw PermissionException::invalidSelection(\sprintf('%s has no scoped name; build it without scoped()', $method));
+        }
     }
 
     private function subject(mixed $subject): Subject

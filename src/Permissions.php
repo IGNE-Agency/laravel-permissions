@@ -7,6 +7,7 @@ namespace Igne\Permissions;
 use Igne\Permissions\Contracts\PermissionActionEnum;
 use Igne\Permissions\Contracts\PermissionEnum;
 use Igne\Permissions\Contracts\PermissionSubject;
+use Igne\Permissions\Contracts\ScopeEnum;
 use Igne\Permissions\Contracts\SpaceEnum;
 
 /**
@@ -48,19 +49,21 @@ final class Permissions
      *
      * @param  class-string<PermissionSubject>|PermissionSubject|PermissionEnum|PermissionActionEnum|array<mixed>  $selection
      * @param  PermissionActionEnum|list<PermissionActionEnum>|null  $actions
+     * @param  ScopeEnum|list<ScopeEnum>|null  $scopes
      */
-    public function only(string|PermissionSubject|PermissionEnum|PermissionActionEnum|array $selection, PermissionActionEnum|array|null $actions = null): PermissionQuery
+    public function only(string|PermissionSubject|PermissionEnum|PermissionActionEnum|array $selection, PermissionActionEnum|array|null $actions = null, ScopeEnum|array|null $scopes = null): PermissionQuery
     {
-        return PermissionQuery::for($this->registry, null)->only($selection, $actions);
+        return PermissionQuery::for($this->registry, null)->only($selection, $actions, $scopes);
     }
 
     /**
      * @param  class-string<PermissionSubject>|PermissionSubject|PermissionEnum|PermissionActionEnum|array<mixed>  $selection
      * @param  PermissionActionEnum|list<PermissionActionEnum>|null  $actions
+     * @param  ScopeEnum|list<ScopeEnum>|null  $scopes
      */
-    public function except(string|PermissionSubject|PermissionEnum|PermissionActionEnum|array $selection, PermissionActionEnum|array|null $actions = null): PermissionQuery
+    public function except(string|PermissionSubject|PermissionEnum|PermissionActionEnum|array $selection, PermissionActionEnum|array|null $actions = null, ScopeEnum|array|null $scopes = null): PermissionQuery
     {
-        return PermissionQuery::for($this->registry, null)->except($selection, $actions);
+        return PermissionQuery::for($this->registry, null)->except($selection, $actions, $scopes);
     }
 
     /**

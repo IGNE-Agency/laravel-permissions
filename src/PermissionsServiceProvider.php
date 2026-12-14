@@ -27,6 +27,7 @@ final class PermissionsServiceProvider extends ServiceProvider
         $this->app->extend(Gate::class, static function (Gate $gate): Gate {
             $gate->before((new SpaceAccessRule($gate))->resolve(...));
             $gate->before((new PermissionSpaceResolver($gate))->resolve(...));
+            $gate->before((new ScopeResolver($gate))->resolve(...));
             $gate->before((new ImpliedActionResolver($gate))->resolve(...));
 
             return $gate;
