@@ -208,7 +208,7 @@ final class PermissionQuery implements Countable, IteratorAggregate
      */
     private function withOperation(bool $isOnly, ?SpaceEnum $space, mixed $selection, mixed $actions, mixed $scopes): self
     {
-        $scopeList = $scopes === null ? null : $this->scopeList($scopes);
+        $scopeList = $scopes === null ? [] : $this->scopeList($scopes);
 
         $clone = clone $this;
         $clone->operations = [...$this->operations, new SelectionOperation(
@@ -216,7 +216,7 @@ final class PermissionQuery implements Countable, IteratorAggregate
             $space,
             $this->selection($selection, $actions, $scopeList),
             match (true) {
-                $scopeList !== null => NameVariants::scoped($scopeList),
+                $scopeList !== [] => NameVariants::scoped($scopeList),
                 $isOnly => NameVariants::plain(),
                 default => NameVariants::all(),
             },
@@ -328,9 +328,9 @@ final class PermissionQuery implements Countable, IteratorAggregate
     /**
      * Resolve a selection into its subjects with their actions, and its bare actions.
      *
-     * @param  list<ScopeEnum>|null  $scopes
+     * @param  list<ScopeEnum>  $scopes  the scopes the call selects; empty when it selects none
      */
-    private function selection(mixed $selection, mixed $actions, ?array $scopes): Selection
+    private function selection(mixed $selection, mixed $actions, array $scopes): Selection
     {
         $sharedActions = $actions === null ? null : $this->actionList($actions);
         $items = \is_array($selection) ? $selection : [$selection];
@@ -350,9 +350,9 @@ final class PermissionQuery implements Countable, IteratorAggregate
      * One item of a selection: a subject with its actions, or a bare action without a subject.
      *
      * @param  list<PermissionActionEnum>|null  $sharedActions
-     * @param  list<ScopeEnum>|null  $scopes
+     * @param  list<ScopeEnum>  $scopes
      */
-    private function entry(mixed $item, int|string $key, ?array $sharedActions, ?array $scopes): SelectedSubject|PermissionActionEnum
+    private function entry(mixed $item, int|string $key, ?array $sharedActions, array $scopes): SelectedSubject|PermissionActionEnum
     {
         if (\is_int($key) && ! $item instanceof PermissionActionEnum && ! \is_array($item)) {
             return $this->subjectWithActions($item, $sharedActions === null ? SelectedActions::every() : SelectedActions::fromList($sharedActions), $scopes);
@@ -372,9 +372,9 @@ final class PermissionQuery implements Countable, IteratorAggregate
      * A subject with the actions selected for it; {@see PermissionAction::ALL} selects every action.
      * With scopes, the subject must have each of them, and each listed action must be scoped.
      *
-     * @param  list<ScopeEnum>|null  $scopes
+     * @param  list<ScopeEnum>  $scopes
      */
-    private function subjectWithActions(mixed $input, SelectedActions $actions, ?array $scopes): SelectedSubject
+    private function subjectWithActions(mixed $input, SelectedActions $actions, array $scopes): SelectedSubject
     {
         $subject = $this->registry->subject($input);
         $unsupported = $actions->firstListed(static fn (PermissionActionEnum $action): bool => ! $subject->supports($action));
@@ -383,13 +383,13 @@ final class PermissionQuery implements Countable, IteratorAggregate
             throw PermissionException::unsupportedAction($subject, $unsupported);
         }
 
-        $unsupportedScope = collect($scopes ?? [])->first(static fn (ScopeEnum $scope): bool => ! $subject->supportsScope($scope));
+        $unsupportedScope = collect($scopes)->first(static fn (ScopeEnum $scope): bool => ! $subject->supportsScope($scope));
 
         if ($unsupportedScope !== null) {
             throw PermissionException::unsupportedScope($subject, $unsupportedScope);
         }
 
-        $unscoped = $scopes === null ? null : $actions->firstListed(static fn (PermissionActionEnum $action): bool => ! $subject->isScoped($action));
+        $unscoped = $scopes === [] ? null : $actions->firstListed(static fn (PermissionActionEnum $action): bool => ! $subject->isScoped($action));
 
         if ($unscoped !== null) {
             throw PermissionException::unscopedAction($subject, $unscoped);
