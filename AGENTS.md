@@ -71,6 +71,6 @@
 `igne-agency/laravel-permissions` is a Composer package, not an application: there is no Artisan, no Boost and no database. Spaces, permission enums, roles and user-facing labels stay in the installing app; this package only builds permission names and lists from them.
 
 - Checks: `composer lint` (Pint), `composer analyse` (PHPStan, level max, no baseline) and `composer test` (PHPUnit on Orchestra Testbench). Done means all three pass.
-- Generated permission names are stored data in every installing app. Any change to an output string is a breaking change and needs a major version.
+- Generated permission names are stored data in every installing app. Any change to an output string is a breaking change: during 0.x it needs a minor version, from 1.0 a major version, and the release notes say which names change (see "Versioning" in `docs/installation.md`).
 - Docs live in `docs/` and ship with the package. Each feature's doc is written in the PR that adds the feature and is linked from `README.md`.
 - Data with more than one field that moves between methods is a `final readonly` DTO marked `@internal`, never an array shape (`array{...}` or `@phpstan-type`). A value that has to mean "all", "none" or "only these" gets a value object with named constructors (see `NameVariants`), not `null` or a `null` inside a list.
