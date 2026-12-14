@@ -50,4 +50,4 @@ So does an `implied_actions` or `soft_delete_actions` entry that lists anything 
 
 ## Versioning
 
-The names are stored in every installing app's database. Releases follow semantic versioning, and any change to a generated name is a major version. Changing `separator`, `normalizer` or `prefix` in an app that already has permissions is a data migration in that app.
+The names are stored in every installing app's database. Releases follow semantic versioning, and any change to a generated name is a major version. During 0.x the package is not stable yet: a minor release may change names, and its release notes say which. Changing `separator`, `normalizer` or `prefix` in an app that already has permissions is a data migration in that app.

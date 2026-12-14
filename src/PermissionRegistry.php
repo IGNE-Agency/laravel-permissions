@@ -274,6 +274,20 @@ final class PermissionRegistry
     }
 
     /**
+     * The subject, action and space of a concrete, unscoped name whose action has scoped names (its
+     * scope is null); null for every other name, scoped and placeholder names included.
+     */
+    public function scopableName(string $name): ?NamedAction
+    {
+        return collect($this->subjects)
+            ->lazy()
+            ->filter(static fn (Subject $subject): bool => $subject->usesScopes())
+            ->flatMap($this->namedActions(...))
+            ->filter(static fn (NamedAction $candidate): bool => $candidate->scope === null && $candidate->subject->isScoped($candidate->action))
+            ->first(fn (NamedAction $candidate): bool => $this->nameOf($candidate) === $name);
+    }
+
+    /**
      * The names whose grant also grants the given name: the same subject in the same space and the
      * same scope with an action that implies this one, directly or through other actions. Empty for
      * every other name. A plain grant covering its scoped names is not an implication.

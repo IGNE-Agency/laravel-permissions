@@ -6,6 +6,7 @@ namespace Igne\Permissions\Exceptions;
 
 use Igne\Permissions\Contracts\PermissionActionEnum;
 use Igne\Permissions\Contracts\ResolvesRolePermissions;
+use Igne\Permissions\Contracts\ResolvesScopes;
 use Igne\Permissions\Contracts\ScopeEnum;
 use Igne\Permissions\Contracts\SpaceEnum;
 use Igne\Permissions\Subject;
@@ -132,6 +133,15 @@ final class PermissionException extends LogicException
             'Action [%s] of permission subject [%s] is not scoped, so it has no scoped names.',
             $action->value,
             $subject->id(),
+        ));
+    }
+
+    public static function missingScopeResolver(Subject $subject): self
+    {
+        return new self(\sprintf(
+            'Permission subject [%s] uses scopes, so a scoped check or list needs it to implement %s.',
+            $subject->id(),
+            ResolvesScopes::class,
         ));
     }
 }
