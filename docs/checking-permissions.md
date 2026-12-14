@@ -60,6 +60,14 @@ Route::middleware(['auth:sanctum', EnsureSpaceAccess::using(Space::PORTAL, Space
 });
 ```
 
+The package registers the middleware under the alias `space`, so a route can name the spaces by their values, as with Sanctum's `abilities:`. `EnsureSpaceAccess::using()` takes the enum cases instead, so a typo fails where it is written. An app that already has a `space` alias keeps its own and reaches this middleware through `using()`.
+
+```php
+Route::middleware(['auth:sanctum', 'space:portal,guest'])->group(function (): void {
+    // ...
+});
+```
+
 The check goes through the Gate, so roles and revocations count as for any other name. Anyone else, a guest included, gets a `SpaceAccessDeniedException`: an `AuthorizationException` that Laravel answers with 403. Its code, `SpaceAccessDeniedException::CODE` (`space_access_required`), tells it apart from other refusals, as the code of a policy response would, for an app that renders its own error codes. A space that no registered subject declares, or the middleware without spaces, throws a `PermissionException`.
 
 ## A fixed space

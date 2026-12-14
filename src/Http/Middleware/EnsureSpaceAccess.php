@@ -18,10 +18,13 @@ use Symfony\Component\HttpFoundation\Response;
  * route's spaces, checked through the Gate. Anyone else, a guest included, gets a
  * {@see SpaceAccessDeniedException}.
  *
- * Register it with {@see self::using()}, as in EnsureSpaceAccess::using(Space::PORTAL).
+ * Register it with {@see self::using()}, as in EnsureSpaceAccess::using(Space::PORTAL), or by its
+ * alias, as in 'space:portal'.
  */
 final class EnsureSpaceAccess
 {
+    public const string ALIAS = 'space';
+
     public function __construct(
         private readonly Gate $gate,
         private readonly PermissionRegistry $registry,

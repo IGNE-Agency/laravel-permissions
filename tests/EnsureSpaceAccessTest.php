@@ -43,6 +43,14 @@ final class EnsureSpaceAccessTest extends SpatieTestCase
         $this->get('/portal')->assertForbidden();
     }
 
+    public function test_the_alias_takes_the_space_values(): void
+    {
+        Route::get('/aliased', static fn (): string => 'ok')->middleware('space:portal,guest');
+
+        $this->actingAs($this->user(permission()->in(TestSpace::GUEST)->access()))->get('/aliased')->assertOk();
+        $this->actingAs($this->user(permission()->in(TestSpace::ADMIN)->access()))->get('/aliased')->assertForbidden();
+    }
+
     public function test_an_unknown_space_throws(): void
     {
         Route::get('/unknown', static fn (): string => 'ok')->middleware(EnsureSpaceAccess::class.':unknown');

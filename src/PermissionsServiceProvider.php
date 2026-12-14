@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Igne\Permissions;
 
 use Igne\Permissions\Contracts\ResolvesRolePermissions;
+use Igne\Permissions\Http\Middleware\EnsureSpaceAccess;
 use Illuminate\Contracts\Auth\Access\Gate;
+use Illuminate\Routing\Router;
 use Illuminate\Support\ServiceProvider;
 use Spatie\Permission\PermissionServiceProvider as SpatiePermissionServiceProvider;
 
@@ -36,6 +38,14 @@ final class PermissionsServiceProvider extends ServiceProvider
         $this->publishes([
             self::configFile() => $this->app->configPath('permissions.php'),
         ], 'permissions-config');
+
+        // The HTTP kernel hands the router the app's own aliases before any provider boots, so an app
+        // that already uses the name keeps its middleware.
+        $this->callAfterResolving(Router::class, static function (Router $router): void {
+            if (! \array_key_exists(EnsureSpaceAccess::ALIAS, $router->getMiddleware())) {
+                $router->aliasMiddleware(EnsureSpaceAccess::ALIAS, EnsureSpaceAccess::class);
+            }
+        });
 
         // Every provider registers before any boots, so this sees Spatie's provider wherever it sits
         // in the list. Naming its class loads nothing, so the check is safe without Spatie installed.
