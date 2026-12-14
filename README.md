@@ -22,6 +22,7 @@ In most apps a permission name is a string typed by hand in several places: the 
 | Required space access: a name in a space only works with that space's `access` | On | `'requires_access' => false`, or `RequiresAccess` on the space enum for some spaces only. |
 | Implied actions: `update` grants `view`, `view` grants `viewAny` | On | `'implied_actions' => []`, or `ImpliesActions` on a subject for its own rules. |
 | The checked user's space: `permission()->update($post)` without `in()` | Every space whose `access` the user holds | `HasPermissionSpace` on the user model decides the spaces itself. |
+| Space access on routes: only users with the `access` of one of the given spaces | Off | `'space:portal'` or `EnsureSpaceAccess::using(Space::PORTAL)` on a route or group. |
 | Access guard: spaces a user may not combine, such as staff and customer | Off | `HasExclusiveAccess` on the space enum, and `AccessGuard` before every grant. |
 | Labels and descriptions for admin screens | Off | `HasLabel` on the subject. |
 | spatie/laravel-permission | Optional | Install it to store and grant the names; without it, grant them in `Gate::before`. |
