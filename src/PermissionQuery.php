@@ -11,6 +11,10 @@ use Igne\Permissions\Contracts\PermissionSubject;
 use Igne\Permissions\Contracts\ScopeEnum;
 use Igne\Permissions\Contracts\SpaceEnum;
 use Igne\Permissions\Exceptions\PermissionException;
+use Igne\Permissions\Query\FilterOperation;
+use Igne\Permissions\Query\SelectedSubject;
+use Igne\Permissions\Query\Selection;
+use Igne\Permissions\Query\SelectionOperation;
 use Illuminate\Support\Collection;
 use IteratorAggregate;
 use Traversable;
@@ -50,17 +54,13 @@ use Traversable;
  *   ->only(Post::class, PermissionAction::ALL, PermissionScope::OWN)      // every scoped action, own
  *   ->except(Post::class, PermissionAction::UPDATE)                       // update, update:own, update:related
  *
- * @phpstan-type Selected array<string, array{subject: Subject, actions: list<PermissionActionEnum>|null}>
- * @phpstan-type Filter array{actions: list<PermissionActionEnum>|null, variants: list<ScopeEnum|null>|null}
- * @phpstan-type Operation array{type: string, space: SpaceEnum|null, subjects: Selected, actions: list<PermissionActionEnum>, variants: list<ScopeEnum|null>|null, filter: Filter|null}
- *
  * @implements IteratorAggregate<int, string>
  */
 final class PermissionQuery implements Countable, IteratorAggregate
 {
     /**
      * @param  list<SpaceEnum|null>  $spaces
-     * @param  list<Operation>  $operations
+     * @param  list<SelectionOperation|FilterOperation>  $operations
      */
     private function __construct(
         private readonly PermissionRegistry $registry,
@@ -99,7 +99,7 @@ final class PermissionQuery implements Countable, IteratorAggregate
      */
     public function only(string|PermissionSubject|PermissionEnum|PermissionActionEnum|array $selection, PermissionActionEnum|array|null $actions = null, ScopeEnum|array|null $scopes = null): self
     {
-        return $this->withOperation('only', null, $selection, $actions, $scopes);
+        return $this->withOperation(true, null, $selection, $actions, $scopes);
     }
 
     /**
@@ -109,7 +109,7 @@ final class PermissionQuery implements Countable, IteratorAggregate
      */
     public function except(string|PermissionSubject|PermissionEnum|PermissionActionEnum|array $selection, PermissionActionEnum|array|null $actions = null, ScopeEnum|array|null $scopes = null): self
     {
-        return $this->withOperation('except', null, $selection, $actions, $scopes);
+        return $this->withOperation(false, null, $selection, $actions, $scopes);
     }
 
     /**
@@ -121,7 +121,7 @@ final class PermissionQuery implements Countable, IteratorAggregate
      */
     public function onlyFor(SpaceEnum $space, string|PermissionSubject|PermissionEnum|PermissionActionEnum|array $selection, PermissionActionEnum|array|null $actions = null, ScopeEnum|array|null $scopes = null): self
     {
-        return $this->withOperation('only', $space, $selection, $actions, $scopes);
+        return $this->withOperation(true, $space, $selection, $actions, $scopes);
     }
 
     /**
@@ -133,7 +133,7 @@ final class PermissionQuery implements Countable, IteratorAggregate
      */
     public function exceptFor(SpaceEnum $space, string|PermissionSubject|PermissionEnum|PermissionActionEnum|array $selection, PermissionActionEnum|array|null $actions = null, ScopeEnum|array|null $scopes = null): self
     {
-        return $this->withOperation('except', $space, $selection, $actions, $scopes);
+        return $this->withOperation(false, $space, $selection, $actions, $scopes);
     }
 
     /**
@@ -143,7 +143,7 @@ final class PermissionQuery implements Countable, IteratorAggregate
      */
     public function onlyAction(PermissionActionEnum|array $actions): self
     {
-        return $this->withFilter('onlyAction', ['actions' => $this->filterActions($actions), 'variants' => null]);
+        return $this->withFilter(new FilterOperation(true, $this->filterActions($actions), NameVariants::all()));
     }
 
     /**
@@ -153,7 +153,7 @@ final class PermissionQuery implements Countable, IteratorAggregate
      */
     public function exceptAction(PermissionActionEnum|array $actions): self
     {
-        return $this->withFilter('exceptAction', ['actions' => $this->filterActions($actions), 'variants' => null]);
+        return $this->withFilter(new FilterOperation(false, $this->filterActions($actions), NameVariants::all()));
     }
 
     /**
@@ -163,7 +163,7 @@ final class PermissionQuery implements Countable, IteratorAggregate
      */
     public function onlyScope(ScopeEnum|array $scopes): self
     {
-        return $this->withFilter('onlyScope', ['actions' => null, 'variants' => $this->scopeList($scopes)]);
+        return $this->withFilter(new FilterOperation(true, null, NameVariants::scoped($this->scopeList($scopes))));
     }
 
     /**
@@ -173,7 +173,7 @@ final class PermissionQuery implements Countable, IteratorAggregate
      */
     public function exceptScope(ScopeEnum|array $scopes): self
     {
-        return $this->withFilter('exceptScope', ['actions' => null, 'variants' => $this->scopeList($scopes)]);
+        return $this->withFilter(new FilterOperation(false, null, NameVariants::scoped($this->scopeList($scopes))));
     }
 
     /**
@@ -203,41 +203,32 @@ final class PermissionQuery implements Countable, IteratorAggregate
     }
 
     /**
-     * Record an operation. The selection is resolved and checked here, at the call site.
-     *
-     * @param  'only'|'except'  $type
+     * Record an only() or except(). The selection is resolved and checked here, at the call site.
+     * Without scopes, only() selects the plain names and except() every name.
      */
-    private function withOperation(string $type, ?SpaceEnum $space, mixed $selection, mixed $actions, mixed $scopes): self
+    private function withOperation(bool $isOnly, ?SpaceEnum $space, mixed $selection, mixed $actions, mixed $scopes): self
     {
-        $variants = $scopes === null ? ($type === 'only' ? [null] : null) : $this->scopeList($scopes);
+        $scopeList = $scopes === null ? null : $this->scopeList($scopes);
 
         $clone = clone $this;
-        $clone->operations = [...$this->operations, [
-            'type' => $type,
-            'space' => $space,
-            ...$this->selection($selection, $actions, $scopes === null ? null : $this->scopeList($scopes)),
-            'variants' => $variants,
-            'filter' => null,
-        ]];
+        $clone->operations = [...$this->operations, new SelectionOperation(
+            $isOnly,
+            $space,
+            $this->selection($selection, $actions, $scopeList),
+            match (true) {
+                $scopeList !== null => NameVariants::scoped($scopeList),
+                $isOnly => NameVariants::plain(),
+                default => NameVariants::all(),
+            },
+        )];
 
         return $clone;
     }
 
-    /**
-     * @param  'onlyAction'|'exceptAction'|'onlyScope'|'exceptScope'  $type
-     * @param  Filter  $filter
-     */
-    private function withFilter(string $type, array $filter): self
+    private function withFilter(FilterOperation $filter): self
     {
         $clone = clone $this;
-        $clone->operations = [...$this->operations, [
-            'type' => $type,
-            'space' => null,
-            'subjects' => [],
-            'actions' => [],
-            'variants' => null,
-            'filter' => $filter,
-        ]];
+        $clone->operations = [...$this->operations, $filter];
 
         return $clone;
     }
@@ -250,13 +241,14 @@ final class PermissionQuery implements Countable, IteratorAggregate
     private function namesIn(?SpaceEnum $space): array
     {
         $operations = collect($this->operations)
-            ->filter(static fn (array $operation): bool => $operation['space'] === null || $operation['space'] === $space)
+            ->filter(static fn (SelectionOperation|FilterOperation $operation): bool => $operation instanceof FilterOperation || $operation->appliesTo($space))
             ->values();
 
-        $restrict = ($operations->first()['type'] ?? null) === 'only';
+        $first = $operations->first();
+        $restrict = $first instanceof SelectionOperation && $first->isOnly;
 
         $kept = $operations->reduce(
-            fn (Collection $names, array $operation): Collection => $this->applied($names, $operation, $restrict, $space),
+            fn (Collection $names, SelectionOperation|FilterOperation $operation): Collection => $this->applied($names, $operation, $restrict, $space),
             collect($restrict ? [] : $this->registry->spaceNames($space)),
         );
 
@@ -273,24 +265,23 @@ final class PermissionQuery implements Countable, IteratorAggregate
      * adds them when restricting, or caps the subject to them otherwise.
      *
      * @param  Collection<int, string>  $names
-     * @param  Operation  $operation
      * @return Collection<int, string>
      */
-    private function applied(Collection $names, array $operation, bool $restrict, ?SpaceEnum $space): Collection
+    private function applied(Collection $names, SelectionOperation|FilterOperation $operation, bool $restrict, ?SpaceEnum $space): Collection
     {
-        if ($operation['filter'] !== null) {
-            $filtered = $this->filteredNames($operation['filter'], $space);
+        if ($operation instanceof FilterOperation) {
+            $filtered = $this->filteredNames($operation, $space);
 
-            return str_starts_with($operation['type'], 'only') ? $names->intersect($filtered) : $names->diff($filtered);
+            return $operation->isOnly ? $names->intersect($filtered) : $names->diff($filtered);
         }
 
         foreach ($this->selectedIn($operation, $space) as $selected) {
-            $selectedNames = $this->registry->namesOf($selected['subject'], $selected['actions'], $space, $operation['variants']);
+            $selectedNames = $this->registry->namesOf($selected->subject, $selected->actions, $space, $operation->variants);
 
             $names = match (true) {
-                $operation['type'] === 'except' => $names->diff($selectedNames),
+                ! $operation->isOnly => $names->diff($selectedNames),
                 $restrict => $names->merge($selectedNames),
-                default => $names->diff($this->registry->namesOf($selected['subject'], null, $space))->merge($selectedNames),
+                default => $names->diff($this->registry->namesOf($selected->subject, null, $space, NameVariants::all()))->merge($selectedNames),
             };
         }
 
@@ -300,18 +291,17 @@ final class PermissionQuery implements Countable, IteratorAggregate
     /**
      * The names a filter matches, on every subject in the space.
      *
-     * @param  Filter  $filter
      * @return list<string>
      */
-    private function filteredNames(array $filter, ?SpaceEnum $space): array
+    private function filteredNames(FilterOperation $filter, ?SpaceEnum $space): array
     {
         return array_values(collect($this->registry->subjects())
-            ->reject(static fn (Subject $subject): bool => $filter['actions'] !== null && $subject->actions() === [])
+            ->reject(static fn (Subject $subject): bool => $filter->actions !== null && $subject->actions() === [])
             ->flatMap(fn (Subject $subject): array => $this->registry->namesOf(
                 $subject,
-                $filter['actions'] === null ? null : self::actionsOf($subject, $filter['actions']),
+                $filter->actions === null ? null : self::actionsOf($subject, $filter->actions),
                 $space,
-                $filter['variants'],
+                $filter->variants,
             ))
             ->all());
     }
@@ -320,21 +310,19 @@ final class PermissionQuery implements Countable, IteratorAggregate
      * The operation's subjects with their actions, the bare actions merged into every subject in
      * the space that lists them.
      *
-     * @param  Operation  $operation
-     * @return list<array{subject: Subject, actions: list<PermissionActionEnum>|null}>
+     * @return list<SelectedSubject>
      */
-    private function selectedIn(array $operation, ?SpaceEnum $space): array
+    private function selectedIn(SelectionOperation $operation, ?SpaceEnum $space): array
     {
-        $selected = collect($this->registry->subjects())
-            ->filter(static fn (Subject $subject): bool => $subject->rendersIn($space))
-            ->map(static fn (Subject $subject): array => [
-                'subject' => $subject,
-                'actions' => self::actionsOf($subject, $operation['actions']),
-            ])
-            ->reject(static fn (array $bare): bool => $bare['actions'] === [])
-            ->reduce(static fn (array $selected, array $bare): array => self::merged($selected, $bare['subject'], $bare['actions']), $operation['subjects']);
+        $bareActions = $operation->selection->bareActions;
 
-        return array_values($selected);
+        $selection = collect($this->registry->subjects())
+            ->filter(static fn (Subject $subject): bool => $subject->rendersIn($space))
+            ->map(static fn (Subject $subject): SelectedSubject => new SelectedSubject($subject, self::actionsOf($subject, $bareActions)))
+            ->reject(static fn (SelectedSubject $bare): bool => $bare->actions === [])
+            ->reduce(static fn (Selection $selection, SelectedSubject $bare): Selection => $selection->withSubject($bare), $operation->selection);
+
+        return array_values($selection->subjectsById);
     }
 
     /**
@@ -357,9 +345,8 @@ final class PermissionQuery implements Countable, IteratorAggregate
      * Resolve a selection into its subjects with their actions, and its bare actions.
      *
      * @param  list<ScopeEnum>|null  $scopes
-     * @return array{subjects: Selected, actions: list<PermissionActionEnum>}
      */
-    private function selection(mixed $selection, mixed $actions, ?array $scopes): array
+    private function selection(mixed $selection, mixed $actions, ?array $scopes): Selection
     {
         $sharedActions = $actions === null ? null : $this->actionList($actions);
         $items = \is_array($selection) ? $selection : [$selection];
@@ -368,33 +355,11 @@ final class PermissionQuery implements Countable, IteratorAggregate
             throw PermissionException::invalidSelection('select at least one subject or action');
         }
 
-        $entries = collect($items)->map(fn (mixed $item, int|string $key): array => $this->entry($item, $key, $sharedActions, $scopes));
-
-        return [
-            'subjects' => self::subjectsIn($entries->all()),
-            'actions' => array_values($entries
-                ->flatMap(static fn (array $entry): array => $entry['subject'] === null ? ($entry['actions'] ?? []) : [])
-                ->all()),
-        ];
-    }
-
-    /**
-     * The entries' subjects, each with the actions of all its entries merged.
-     *
-     * @param  array<array{subject: Subject|null, actions: list<PermissionActionEnum>|null}>  $entries
-     * @return Selected
-     */
-    private static function subjectsIn(array $entries): array
-    {
-        $subjects = [];
-
-        foreach ($entries as $entry) {
-            if ($entry['subject'] !== null) {
-                $subjects = self::merged($subjects, $entry['subject'], $entry['actions']);
-            }
-        }
-
-        return $subjects;
+        return collect($items)
+            ->map(fn (mixed $item, int|string $key): SelectedSubject|PermissionActionEnum => $this->entry($item, $key, $sharedActions, $scopes))
+            ->reduce(static fn (Selection $selection, SelectedSubject|PermissionActionEnum $entry): Selection => $entry instanceof SelectedSubject
+                ? $selection->withSubject($entry)
+                : $selection->withBareAction($entry), new Selection);
     }
 
     /**
@@ -402,9 +367,8 @@ final class PermissionQuery implements Countable, IteratorAggregate
      *
      * @param  list<PermissionActionEnum>|null  $sharedActions
      * @param  list<ScopeEnum>|null  $scopes
-     * @return array{subject: Subject|null, actions: list<PermissionActionEnum>|null}
      */
-    private function entry(mixed $item, int|string $key, ?array $sharedActions, ?array $scopes): array
+    private function entry(mixed $item, int|string $key, ?array $sharedActions, ?array $scopes): SelectedSubject|PermissionActionEnum
     {
         if (\is_int($key) && ! $item instanceof PermissionActionEnum && ! \is_array($item)) {
             return $this->subjectWithActions($item, $sharedActions, $scopes);
@@ -414,7 +378,7 @@ final class PermissionQuery implements Countable, IteratorAggregate
 
         return match (true) {
             \is_string($key) => $this->subjectWithActions($key, $this->actionList($item), $scopes),
-            $item instanceof PermissionActionEnum => ['subject' => null, 'actions' => [$this->listedAction($item)]],
+            $item instanceof PermissionActionEnum => $this->listedAction($item),
             \is_array($item) => $this->subjectWithActions($item[0] ?? null, $this->actionList($item[1] ?? null), $scopes),
             default => throw PermissionException::invalidSelection('expected a subject, an action, a [subject, actions] pair or a keyed entry'),
         };
@@ -426,9 +390,8 @@ final class PermissionQuery implements Countable, IteratorAggregate
      *
      * @param  list<PermissionActionEnum>|null  $actions
      * @param  list<ScopeEnum>|null  $scopes
-     * @return array{subject: Subject, actions: list<PermissionActionEnum>|null}
      */
-    private function subjectWithActions(mixed $input, ?array $actions, ?array $scopes): array
+    private function subjectWithActions(mixed $input, ?array $actions, ?array $scopes): SelectedSubject
     {
         $subject = $this->registry->subject($input);
         $actions = $actions === null ? null : self::actionsOrEvery($actions);
@@ -450,7 +413,7 @@ final class PermissionQuery implements Countable, IteratorAggregate
             throw PermissionException::unscopedAction($subject, $unscoped);
         }
 
-        return ['subject' => $subject, 'actions' => $actions];
+        return new SelectedSubject($subject, $actions);
     }
 
     /**
@@ -460,24 +423,6 @@ final class PermissionQuery implements Countable, IteratorAggregate
     private static function actionsOrEvery(array $actions): ?array
     {
         return collect($actions)->contains(PermissionDefaults::isShorthand(...)) ? null : $actions;
-    }
-
-    /**
-     * Add a subject to a selection; its actions join those already selected for it, and null
-     * (every action) wins.
-     *
-     * @param  Selected  $selected
-     * @param  list<PermissionActionEnum>|null  $actions
-     * @return Selected
-     */
-    private static function merged(array $selected, Subject $subject, ?array $actions): array
-    {
-        $existing = \array_key_exists($subject->id(), $selected) ? $selected[$subject->id()]['actions'] : [];
-        $merged = $actions === null || $existing === null ? null : array_values(array_unique([...$existing, ...$actions], SORT_REGULAR));
-
-        $selected[$subject->id()] = ['subject' => $subject, 'actions' => $merged];
-
-        return $selected;
     }
 
     private function listedAction(PermissionActionEnum $action): PermissionActionEnum

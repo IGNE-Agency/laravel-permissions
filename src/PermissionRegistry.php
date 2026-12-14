@@ -164,26 +164,22 @@ final class PermissionRegistry
      * without actions renders once. Empty when the subject does not render in the space.
      *
      * @param  list<PermissionActionEnum>|null  $actions
-     * @param  list<ScopeEnum|null>|null  $variants  the variants to render, null standing for the plain name; null renders every variant
      * @return list<string>
      */
-    public function namesOf(Subject $subject, ?array $actions, ?SpaceEnum $space, ?array $variants = null): array
+    public function namesOf(Subject $subject, ?array $actions, ?SpaceEnum $space, NameVariants $variants): array
     {
         if (! $subject->rendersIn($space)) {
             return [];
         }
 
         if ($subject->actions() === []) {
-            return $variants === null || \in_array(null, $variants, true) ? [$this->name($subject, null, $space)] : [];
+            return $variants->includes(null) ? [$this->name($subject, null, $space)] : [];
         }
 
         return array_values(collect($actions ?? $subject->actions())
             ->flatMap(fn (PermissionActionEnum $action): array => array_map(
                 fn (?ScopeEnum $scope): string => $this->name($subject, $action, $space, $scope),
-                array_values(array_filter(
-                    self::variantsOf($subject, $action),
-                    static fn (?ScopeEnum $scope): bool => $variants === null || \in_array($scope, $variants, true),
-                )),
+                array_values(array_filter(self::variantsOf($subject, $action), $variants->includes(...))),
             ))
             ->all());
     }
@@ -196,7 +192,7 @@ final class PermissionRegistry
      */
     public function spaceNames(?SpaceEnum $space): array
     {
-        $names = collect($this->subjects)->flatMap(fn (Subject $subject): array => $this->namesOf($subject, null, $space));
+        $names = collect($this->subjects)->flatMap(fn (Subject $subject): array => $this->namesOf($subject, null, $space, NameVariants::all()));
 
         if ($space !== null) {
             $names->push($this->accessName($space));
@@ -289,33 +285,38 @@ final class PermissionRegistry
         $match = collect($this->subjects)
             ->lazy()
             ->flatMap($this->namedActions(...))
-            ->first(fn (array $candidate): bool => $this->name($candidate['subject'], $candidate['action'], $candidate['space'], $candidate['scope']) === $name);
+            ->first(fn (NamedAction $candidate): bool => $this->nameOf($candidate) === $name);
 
         if ($match === null) {
             return [];
         }
 
-        return array_values(collect($this->actionsImplying($match['subject'], $match['action']))
-            ->filter(static fn (PermissionActionEnum $implying): bool => $match['scope'] === null || $match['subject']->isScoped($implying))
-            ->map(fn (PermissionActionEnum $implying): string => $this->name($match['subject'], $implying, $match['space'], $match['scope']))
+        return array_values(collect($this->actionsImplying($match->subject, $match->action))
+            ->filter(static fn (PermissionActionEnum $implying): bool => $match->scope === null || $match->subject->isScoped($implying))
+            ->map(fn (PermissionActionEnum $implying): string => $this->name($match->subject, $implying, $match->space, $match->scope))
             ->all());
     }
 
     /**
      * Every action of the subject in every space it renders in, plain and per scope.
      *
-     * @return list<array{subject: Subject, space: SpaceEnum|null, action: PermissionActionEnum, scope: ScopeEnum|null}>
+     * @return list<NamedAction>
      */
     private function namedActions(Subject $subject): array
     {
         return array_values(collect($subject->usesSpaces() ? $subject->spaces() : [null])
             ->flatMap(static fn (?SpaceEnum $space): array => collect($subject->actions())
                 ->flatMap(static fn (PermissionActionEnum $action): array => array_map(
-                    static fn (?ScopeEnum $scope): array => ['subject' => $subject, 'space' => $space, 'action' => $action, 'scope' => $scope],
+                    static fn (?ScopeEnum $scope): NamedAction => new NamedAction($subject, $action, $space, $scope),
                     self::variantsOf($subject, $action),
                 ))
                 ->all())
             ->all());
+    }
+
+    private function nameOf(NamedAction $namedAction): string
+    {
+        return $this->name($namedAction->subject, $namedAction->action, $namedAction->space, $namedAction->scope);
     }
 
     /**
@@ -363,14 +364,15 @@ final class PermissionRegistry
      */
     private function implicationGraph(Subject $subject): array
     {
-        return collect($subject->actions())
-            ->flatMap(fn (PermissionActionEnum $action): array => array_map(
-                static fn (PermissionActionEnum $implied): array => ['implied' => $implied, 'implying' => $action],
-                $this->impliedBy($subject, $action),
-            ))
-            ->mapToGroups(static fn (array $edge): array => [self::actionKey($edge['implied']) => $edge['implying']])
-            ->map(static fn (Collection $implying): array => array_values($implying->all()))
-            ->all();
+        $impliedBy = [];
+
+        foreach ($subject->actions() as $implying) {
+            foreach ($this->impliedBy($subject, $implying) as $implied) {
+                $impliedBy[self::actionKey($implied)][] = $implying;
+            }
+        }
+
+        return $impliedBy;
     }
 
     /**
