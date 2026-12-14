@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Igne\Permissions\Tests;
 
+use Igne\Permissions\Http\Middleware\EnsureSpaceAccess;
 use Igne\Permissions\PermissionAction;
 use Igne\Permissions\PermissionsServiceProvider;
 use Igne\Permissions\SubjectDiscovery;
+use Illuminate\Routing\Router;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\ServiceProvider;
 
@@ -50,5 +52,20 @@ final class PermissionsServiceProviderTest extends TestCase
             [\dirname(__DIR__).'/config/permissions.php' => app()->configPath('permissions.php')],
             ServiceProvider::pathsToPublish(PermissionsServiceProvider::class, 'permissions-config'),
         );
+    }
+
+    public function test_the_space_access_middleware_has_an_alias(): void
+    {
+        $this->assertSame(EnsureSpaceAccess::class, app(Router::class)->getMiddleware()['space']);
+    }
+
+    public function test_an_alias_the_app_registered_under_the_name_is_kept(): void
+    {
+        $router = app(Router::class);
+        $router->aliasMiddleware('space', 'App\\Http\\Middleware\\Space');
+
+        (new PermissionsServiceProvider(app()))->boot();
+
+        $this->assertSame('App\\Http\\Middleware\\Space', $router->getMiddleware()['space']);
     }
 }

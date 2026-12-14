@@ -104,6 +104,28 @@ Post::query()->whereAuthorized($user, PermissionAction::VIEW_ANY)->paginate();
 
 The names are built without `in()`, so the user's spaces apply as for every check: a user in two spaces gets the scopes of both.
 
+## Space access on a route group
+
+`EnsureSpaceAccess` lets a request through only for a user who holds the `access` permission of one of the given spaces, such as the spaces a single-page app serves while an admin panel has its own:
+
+```php
+use Igne\Permissions\Http\Middleware\EnsureSpaceAccess;
+
+Route::middleware(['auth:sanctum', EnsureSpaceAccess::using(Space::PORTAL, Space::GUEST)])->group(function (): void {
+    // ...
+});
+```
+
+The package registers the middleware under the alias `space`, so a route can name the spaces by their values, as with Sanctum's `abilities:`. `EnsureSpaceAccess::using()` takes the enum cases instead, so a typo fails where it is written. An app that already has a `space` alias keeps its own and reaches this middleware through `using()`.
+
+```php
+Route::middleware(['auth:sanctum', 'space:portal,guest'])->group(function (): void {
+    // ...
+});
+```
+
+The check goes through the Gate, so roles and revocations count as for any other name. Anyone else, a guest included, gets a `SpaceAccessDeniedException`: an `AuthorizationException` that Laravel answers with 403. Its code, `SpaceAccessDeniedException::CODE` (`space_access_required`), tells it apart from other refusals, as the code of a policy response would, for an app that renders its own error codes. A space that no registered subject declares, or the middleware without spaces, throws a `PermissionException`.
+
 ## A fixed space
 
 When the space is not the user's own, name it: `$user->can(permission()->in(Space::ADMIN)->view(Post::class))`. Seeding and granting need this form as well. In an app on Spatie, its direct methods such as `givePermissionTo()` and `hasPermissionTo()` never reach the Gate and need this form too; a placeholder name throws Spatie's `PermissionDoesNotExist` there.
