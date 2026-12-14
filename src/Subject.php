@@ -5,20 +5,27 @@ declare(strict_types=1);
 namespace Igne\Permissions;
 
 use Igne\Permissions\Contracts\ExceptActions;
+use Igne\Permissions\Contracts\ExceptScopes;
 use Igne\Permissions\Contracts\ExceptSpaces;
 use Igne\Permissions\Contracts\ExtendActions;
+use Igne\Permissions\Contracts\ExtendScopes;
 use Igne\Permissions\Contracts\FiltersPerSpace;
 use Igne\Permissions\Contracts\ImpliesActions;
 use Igne\Permissions\Contracts\PermissionActionEnum;
 use Igne\Permissions\Contracts\PermissionEnum;
 use Igne\Permissions\Contracts\PermissionSubject;
+use Igne\Permissions\Contracts\ScopeEnum;
+use Igne\Permissions\Contracts\ScopesActions;
 use Igne\Permissions\Contracts\SpaceEnum;
 use Igne\Permissions\Contracts\UsesActions;
 use Igne\Permissions\Contracts\UsesCustomActions;
+use Igne\Permissions\Contracts\UsesCustomScopes;
 use Igne\Permissions\Contracts\UsesCustomSpaces;
 use Igne\Permissions\Contracts\UsesGroup;
+use Igne\Permissions\Contracts\UsesScopes;
 use Igne\Permissions\Contracts\UsesSpaces;
 use Igne\Permissions\Exceptions\PermissionException;
+use Illuminate\Database\Eloquent\Model;
 
 /**
  * One thing names are built for: a {@see PermissionSubject} class, or one case of a
@@ -124,16 +131,16 @@ final readonly class Subject
     }
 
     /**
-     * Whether the subject renders in the scope: a space it is offered in, or the scope without a
-     * space for a subject that does not use spaces.
+     * Whether the subject renders in the space: a space it is offered in, or no space (null) for a
+     * subject that does not use spaces.
      */
-    public function rendersIn(?SpaceEnum $scope): bool
+    public function rendersIn(?SpaceEnum $space): bool
     {
-        if ($scope === null) {
+        if ($space === null) {
             return ! $this->usesSpaces();
         }
 
-        return \in_array($scope, $this->spaces(), true);
+        return \in_array($space, $this->spaces(), true);
     }
 
     /**
@@ -146,17 +153,63 @@ final readonly class Subject
     {
         $type = $this->type();
 
-        $actions = match (true) {
+        $actions = $this->checkedForShorthand(match (true) {
             is_a($type, UsesCustomActions::class, true) => $type::actions(),
             is_a($type, UsesActions::class, true) => PermissionDefaults::actionsFor($type),
             default => [],
-        };
+        });
 
         if (is_a($type, ExtendActions::class, true)) {
-            $actions = [...$actions, ...self::without($type::extendActions(), $actions)];
+            $actions = [...$actions, ...self::without($this->checkedForShorthand($type::extendActions()), $actions)];
         }
 
-        return is_a($type, ExceptActions::class, true) ? self::without($actions, $type::exceptActions()) : $actions;
+        return is_a($type, ExceptActions::class, true) ? self::without($actions, $this->checkedForShorthand($type::exceptActions())) : $actions;
+    }
+
+    /**
+     * Whether the action renders a name per scope next to the plain one: one of the subject's
+     * actions, of an action enum with {@see ScopesActions} that scopes it, on a subject with scopes.
+     */
+    public function isScoped(PermissionActionEnum $action): bool
+    {
+        return $this->supports($action) && $this->scopes() !== [] && self::scopesAction($action);
+    }
+
+    public function usesScopes(): bool
+    {
+        return is_a($this->type(), UsesScopes::class, true);
+    }
+
+    /**
+     * The subject's own scopes, the default scopes or none, then those of {@see ExtendScopes} added
+     * and those of {@see ExceptScopes} left out. Only a model uses scopes.
+     *
+     * @return list<ScopeEnum>
+     */
+    public function scopes(): array
+    {
+        $type = $this->type();
+
+        if (! $this->usesScopes()) {
+            return [];
+        }
+
+        $scopes = is_a($type, UsesCustomScopes::class, true) ? $type::scopes() : PermissionDefaults::scopes();
+
+        if (! is_a($type, Model::class, true)) {
+            throw PermissionException::scopesNeedModel($this);
+        }
+
+        if (is_a($type, ExtendScopes::class, true)) {
+            $scopes = [...$scopes, ...self::without($type::extendScopes(), $scopes)];
+        }
+
+        return is_a($type, ExceptScopes::class, true) ? self::without($scopes, $type::exceptScopes()) : $scopes;
+    }
+
+    public function supportsScope(ScopeEnum $scope): bool
+    {
+        return \in_array($scope, $this->scopes(), true);
     }
 
     public function supports(PermissionActionEnum $action): bool
@@ -200,10 +253,30 @@ final readonly class Subject
         return \is_bool($allowed) ? $allowed : $this->case !== null && \in_array($this->case, $allowed, true);
     }
 
+    private static function scopesAction(PermissionActionEnum $action): bool
+    {
+        return $action instanceof ScopesActions && $action->isScoped();
+    }
+
+    /**
+     * @param  list<PermissionActionEnum>  $actions
+     * @return list<PermissionActionEnum>
+     */
+    private function checkedForShorthand(array $actions): array
+    {
+        foreach ($actions as $action) {
+            if (PermissionDefaults::isShorthand($action)) {
+                throw PermissionException::shorthandAction(\sprintf('the actions of [%s]', $this->id()));
+            }
+        }
+
+        return $actions;
+    }
+
     /**
      * The cases of the list that are not excluded, in order and each once.
      *
-     * @template TCase of PermissionActionEnum|SpaceEnum
+     * @template TCase of PermissionActionEnum|SpaceEnum|ScopeEnum
      *
      * @param  list<TCase>  $cases
      * @param  list<TCase>  $excluded

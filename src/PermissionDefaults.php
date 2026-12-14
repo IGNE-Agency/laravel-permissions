@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Igne\Permissions;
 
 use Igne\Permissions\Contracts\PermissionActionEnum;
+use Igne\Permissions\Contracts\ScopeEnum;
 use Igne\Permissions\Contracts\SpaceEnum;
 use Igne\Permissions\Contracts\UsesActions;
+use Igne\Permissions\Contracts\UsesScopes;
 use Igne\Permissions\Contracts\UsesSpaces;
 use Igne\Permissions\Exceptions\PermissionException;
 use Illuminate\Database\Eloquent\Model;
@@ -14,13 +16,15 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Facades\Config;
 
 /**
- * The actions of every {@see UsesActions} subject and the spaces of every {@see UsesSpaces}
- * subject that do not list their own, read from the "actions", "soft_delete_actions" and "spaces"
- * config keys.
+ * The actions of every {@see UsesActions} subject, the spaces of every {@see UsesSpaces} subject
+ * and the scopes of every {@see UsesScopes} subject that do not list their own, read from the
+ * "actions", "soft_delete_actions", "spaces" and "scopes" config keys.
  */
 final class PermissionDefaults
 {
     /**
+     * Every case of the configured action enum but the {@see PermissionAction::ALL} shorthand.
+     *
      * @return list<PermissionActionEnum>
      */
     public static function actions(): array
@@ -31,7 +35,30 @@ final class PermissionDefaults
             throw PermissionException::invalidConfig('actions', 'must be an action enum class');
         }
 
-        return $actionEnum::cases();
+        return array_values(array_filter($actionEnum::cases(), static fn (PermissionActionEnum $action): bool => ! self::isShorthand($action)));
+    }
+
+    /**
+     * Whether the action is the {@see PermissionAction::ALL} list shorthand, which is never one of a
+     * subject's actions.
+     */
+    public static function isShorthand(PermissionActionEnum $action): bool
+    {
+        return $action === PermissionAction::ALL;
+    }
+
+    /**
+     * @return list<ScopeEnum>
+     */
+    public static function scopes(): array
+    {
+        $scopeEnum = Config::get('permissions.scopes', PermissionScope::class);
+
+        if (! \is_string($scopeEnum) || ! is_a($scopeEnum, ScopeEnum::class, true)) {
+            throw PermissionException::invalidConfig('scopes', 'must be a scope enum class');
+        }
+
+        return $scopeEnum::cases();
     }
 
     /**

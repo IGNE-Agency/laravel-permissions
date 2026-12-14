@@ -15,10 +15,12 @@ A subject is a subject class, an instance of it, or a permission enum case. Ever
 | `permission()->in(Space::ADMIN)->name(FeaturePermission::EXPORT_DATA)` | `admin:exportData` |
 | `permission()->name(PublishPost::class)` | `publishPost` |
 | `permission()->in(Space::ADMIN)->access()` | `admin:access` |
+| `permission()->in(Space::ADMIN)->scoped(PermissionScope::OWN)->update(Post::class)` | `admin:post:update:own` |
+| `permission()->scoped(PermissionScope::RELATED)->in(Space::ADMIN)->view($post)` | `admin:post:view:related` |
 | `permission()->view(Post::class)` | `{space}:post:view` |
 
 The action methods need a subject with actions; `name()` needs one without.
-`in()` is only for subjects that use spaces.
+`in()` is only for subjects that use spaces. `scoped()` narrows the name to one scope of a model with [scopes](defining-permissions.md#scopes), before or after `in()`.
 
 ## The space placeholder
 
@@ -42,8 +44,11 @@ Every misuse throws a `PermissionException` at the call. These are developer err
 | `->access()` without `in()` | Access belongs to a space |
 | `->in($space)` with a subject without spaces | The space would be ignored |
 | `->in($space)` for a space the subject is not allowed in | The name does not exist there; see [allowed per space](defining-permissions.md#allowed-per-space) |
+| `->scoped($scope)` with a scope the subject does not have, or with an action that is not scoped, such as `create` | The name does not exist |
+| `->scoped($scope)->access()` or `->scoped($scope)->name()` | Neither has a scoped name |
+| `->action(PermissionAction::ALL, …)` or `->any(…, PermissionAction::ALL)` | `ALL` is a shorthand for lists, never a name |
 | A subject that is neither discovered nor listed, or a class that is not a subject | No such name exists |
 
 ## Names are stored data
 
-The format, the default separator and normalizer, the `access` permission and the `PermissionAction` values never change within a major version. Renaming a key renames its stored names; see [keeping a name after a rename](defining-permissions.md#keeping-a-name-after-a-rename).
+The format, the default separator and normalizer, the `access` permission and the `PermissionAction` and `PermissionScope` values never change within a major version. Renaming a key renames its stored names; see [keeping a name after a rename](defining-permissions.md#keeping-a-name-after-a-rename).

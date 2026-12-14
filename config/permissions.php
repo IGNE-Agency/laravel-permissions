@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Igne\Permissions\PermissionAction;
+use Igne\Permissions\PermissionScope;
 
 return [
     /*
@@ -66,6 +67,19 @@ return [
     |
     */
     'spaces' => null,
+
+    /*
+    |--------------------------------------------------------------------------
+    | Default scopes
+    |--------------------------------------------------------------------------
+    |
+    | The scope enum whose cases every model that implements
+    | Igne\Permissions\Contracts\UsesScopes gets, unless it implements
+    | Igne\Permissions\Contracts\UsesCustomScopes to list its own. Each
+    | scoped action then also renders per scope: post:update:own.
+    |
+    */
+    'scopes' => PermissionScope::class,
 
     /*
     |--------------------------------------------------------------------------

@@ -6,6 +6,8 @@ namespace Igne\Permissions\Tests;
 
 use Igne\Permissions\Exceptions\PermissionException;
 use Igne\Permissions\PermissionAction;
+use Igne\Permissions\PermissionRegistry;
+use Igne\Permissions\PermissionScope;
 use Igne\Permissions\Tests\Fixtures\TestBrokenImplicationPermission;
 use Igne\Permissions\Tests\Fixtures\TestCustomAction;
 use Igne\Permissions\Tests\Fixtures\TestDocumentPermission;
@@ -15,6 +17,7 @@ use Igne\Permissions\Tests\Fixtures\TestLeadPermission;
 use Igne\Permissions\Tests\Fixtures\TestNotePermission;
 use Igne\Permissions\Tests\Fixtures\TestPost;
 use Igne\Permissions\Tests\Fixtures\TestSpace;
+use Igne\Permissions\Tests\Fixtures\TestTicket;
 use Igne\Permissions\Tests\Fixtures\TestUser;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Route;
@@ -176,6 +179,31 @@ final class ImpliedActionTest extends SpatieTestCase
         $this->expectException(PermissionException::class);
 
         $writer->can(permission()->action(TestCustomAction::READ, TestBrokenImplicationPermission::ATTACHMENT));
+    }
+
+    public function test_an_implication_stays_within_its_scope(): void
+    {
+        $this->registerSubjects(TestTicket::class);
+        $this->implyByConfig();
+        $own = permission()->in(TestSpace::ADMIN)->scoped(PermissionScope::OWN);
+        $related = permission()->in(TestSpace::ADMIN)->scoped(PermissionScope::RELATED);
+        $editor = $this->user($own->update(TestTicket::class));
+
+        $this->assertTrue($editor->can($own->view(TestTicket::class)));
+        $this->assertTrue($editor->can($own->viewAny(TestTicket::class)));
+        $this->assertFalse($editor->can($related->view(TestTicket::class)));
+        $this->assertFalse($editor->can(permission()->in(TestSpace::ADMIN)->view(TestTicket::class)));
+        $this->assertSame(
+            ['backend:testTicket:update:related'],
+            PermissionRegistry::fromConfig()->namesImplying($related->view(TestTicket::class)),
+        );
+    }
+
+    public function test_a_plain_grant_is_not_an_implication_of_its_scoped_names(): void
+    {
+        $this->registerSubjects(TestTicket::class);
+
+        $this->assertSame([], PermissionRegistry::fromConfig()->namesImplying(permission()->in(TestSpace::ADMIN)->scoped(PermissionScope::OWN)->update(TestTicket::class)));
     }
 
     private function officeUser(string ...$permissions): TestUser

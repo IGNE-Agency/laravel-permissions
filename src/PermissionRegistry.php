@@ -9,6 +9,7 @@ use Igne\Permissions\Contracts\PermissionActionEnum;
 use Igne\Permissions\Contracts\PermissionEnum;
 use Igne\Permissions\Contracts\PermissionSubject;
 use Igne\Permissions\Contracts\RequiresAccess;
+use Igne\Permissions\Contracts\ScopeEnum;
 use Igne\Permissions\Contracts\SpaceEnum;
 use Igne\Permissions\Exceptions\PermissionException;
 use Igne\Permissions\Normalizer\SegmentNormalizer;
@@ -19,8 +20,9 @@ use Illuminate\Support\Facades\Config;
  * The registered subjects plus the shared formatting config, and the one place that renders
  * subjects into permission names.
  *
- * Names render per scope: a space, or the scope without a space for subjects that do not use
- * spaces. Every space contributes the built-in {@see Permissions::ACCESS} permission.
+ * Names render per space: a space, or no space (null) for subjects that do not use spaces. Every
+ * space contributes the built-in {@see Permissions::ACCESS} permission. A scoped action of a subject
+ * with scopes renders its plain name followed by one name per scope.
  */
 final class PermissionRegistry
 {
@@ -54,8 +56,16 @@ final class PermissionRegistry
             ->unique()
             ->all());
 
+        $subjects = self::subjectsOf($types);
+
+        // Reading the scopes throws for a subject that cannot use them, so a misconfigured subject
+        // fails on first use instead of on the first check of one of its names.
+        foreach ($subjects as $subject) {
+            $subject->scopes();
+        }
+
         return new self(
-            self::subjectsOf($types),
+            $subjects,
             Config::string('permissions.separator'),
             SegmentNormalizer::fromName(Config::string('permissions.normalizer')),
             $prefix,
@@ -91,13 +101,23 @@ final class PermissionRegistry
     /**
      * Render one name.
      * A subject that uses spaces renders the {@see Permissions::SPACE_PLACEHOLDER} placeholder in
-     * the space position when no space is given.
+     * the space position when no space is given. A scope must be one of the subject's scopes, on
+     * one of its scoped actions.
      */
-    public function name(Subject $subject, ?PermissionActionEnum $action, ?SpaceEnum $space): string
+    public function name(Subject $subject, ?PermissionActionEnum $action, ?SpaceEnum $space, ?ScopeEnum $scope = null): string
     {
+        if ($scope !== null && ! $subject->supportsScope($scope)) {
+            throw PermissionException::unsupportedScope($subject, $scope);
+        }
+
+        if ($scope !== null && ($action === null || ! $subject->isScoped($action))) {
+            throw $action === null ? PermissionException::unsupportedScope($subject, $scope) : PermissionException::unscopedAction($subject, $action);
+        }
+
         return (string) PermissionName::make(
             permission: $subject->key(),
             action: $action,
+            scope: $scope,
             space: $space,
             group: $subject->group(),
             prefix: $this->prefix,
@@ -139,50 +159,58 @@ final class PermissionRegistry
     }
 
     /**
-     * The names of one subject in a scope: the given actions, or all of its actions when null.
-     * A subject without actions renders once. Empty when the subject does not render in the scope.
+     * The names of one subject in a space: the given actions, or all of its actions when null. Per
+     * action the plain name comes first, then a name per scope when the action is scoped. A subject
+     * without actions renders once. Empty when the subject does not render in the space.
      *
      * @param  list<PermissionActionEnum>|null  $actions
+     * @param  list<ScopeEnum|null>|null  $variants  the variants to render, null standing for the plain name; null renders every variant
      * @return list<string>
      */
-    public function namesOf(Subject $subject, ?array $actions, ?SpaceEnum $scope): array
+    public function namesOf(Subject $subject, ?array $actions, ?SpaceEnum $space, ?array $variants = null): array
     {
-        if (! $subject->rendersIn($scope)) {
+        if (! $subject->rendersIn($space)) {
             return [];
         }
 
         if ($subject->actions() === []) {
-            return [$this->name($subject, null, $scope)];
+            return $variants === null || \in_array(null, $variants, true) ? [$this->name($subject, null, $space)] : [];
         }
 
-        return array_map(
-            fn (PermissionActionEnum $action): string => $this->name($subject, $action, $scope),
-            $actions ?? $subject->actions(),
-        );
+        return array_values(collect($actions ?? $subject->actions())
+            ->flatMap(fn (PermissionActionEnum $action): array => array_map(
+                fn (?ScopeEnum $scope): string => $this->name($subject, $action, $space, $scope),
+                array_values(array_filter(
+                    self::variantsOf($subject, $action),
+                    static fn (?ScopeEnum $scope): bool => $variants === null || \in_array($scope, $variants, true),
+                )),
+            ))
+            ->all());
     }
 
     /**
-     * Every name in a scope: each subject's names, plus the space's access permission.
+     * Every name in a space, or without a space for null: each subject's names, plus the space's
+     * access permission.
      *
      * @return list<string>
      */
-    public function scopeNames(?SpaceEnum $scope): array
+    public function spaceNames(?SpaceEnum $space): array
     {
-        $names = collect($this->subjects)->flatMap(fn (Subject $subject): array => $this->namesOf($subject, null, $scope));
+        $names = collect($this->subjects)->flatMap(fn (Subject $subject): array => $this->namesOf($subject, null, $space));
 
-        if ($scope !== null) {
-            $names->push($this->accessName($scope));
+        if ($space !== null) {
+            $names->push($this->accessName($space));
         }
 
         return array_values($names->unique()->all());
     }
 
     /**
-     * Every scope names render in: the one without a space, then every space.
+     * Every space names render in: no space (null), then every space.
      *
      * @return list<SpaceEnum|null>
      */
-    public function scopes(): array
+    public function spacesAndNone(): array
     {
         return [null, ...$this->spaces()];
     }
@@ -194,8 +222,8 @@ final class PermissionRegistry
      */
     public function allNames(): array
     {
-        return array_values(collect($this->scopes())
-            ->flatMap($this->scopeNames(...))
+        return array_values(collect($this->spacesAndNone())
+            ->flatMap($this->spaceNames(...))
             ->unique()
             ->all());
     }
@@ -246,12 +274,13 @@ final class PermissionRegistry
     {
         return collect($this->spaces())->first(fn (SpaceEnum $space): bool => $this->requiresAccess($space)
             && $name !== $this->accessName($space)
-            && \in_array($name, $this->scopeNames($space), true));
+            && \in_array($name, $this->spaceNames($space), true));
     }
 
     /**
-     * The names whose grant also grants the given name: the same subject in the same scope with an
-     * action that implies this one, directly or through other actions. Empty for every other name.
+     * The names whose grant also grants the given name: the same subject in the same space and the
+     * same scope with an action that implies this one, directly or through other actions. Empty for
+     * every other name. A plain grant covering its scoped names is not an implication.
      *
      * @return list<string>
      */
@@ -260,31 +289,43 @@ final class PermissionRegistry
         $match = collect($this->subjects)
             ->lazy()
             ->flatMap($this->namedActions(...))
-            ->first(fn (array $candidate): bool => $this->name($candidate['subject'], $candidate['action'], $candidate['scope']) === $name);
+            ->first(fn (array $candidate): bool => $this->name($candidate['subject'], $candidate['action'], $candidate['space'], $candidate['scope']) === $name);
 
         if ($match === null) {
             return [];
         }
 
-        return array_map(
-            fn (PermissionActionEnum $implying): string => $this->name($match['subject'], $implying, $match['scope']),
-            $this->actionsImplying($match['subject'], $match['action']),
-        );
+        return array_values(collect($this->actionsImplying($match['subject'], $match['action']))
+            ->filter(static fn (PermissionActionEnum $implying): bool => $match['scope'] === null || $match['subject']->isScoped($implying))
+            ->map(fn (PermissionActionEnum $implying): string => $this->name($match['subject'], $implying, $match['space'], $match['scope']))
+            ->all());
     }
 
     /**
-     * Every action of the subject in every scope it renders in.
+     * Every action of the subject in every space it renders in, plain and per scope.
      *
-     * @return list<array{subject: Subject, scope: SpaceEnum|null, action: PermissionActionEnum}>
+     * @return list<array{subject: Subject, space: SpaceEnum|null, action: PermissionActionEnum, scope: ScopeEnum|null}>
      */
     private function namedActions(Subject $subject): array
     {
         return array_values(collect($subject->usesSpaces() ? $subject->spaces() : [null])
-            ->flatMap(static fn (?SpaceEnum $scope): array => array_map(
-                static fn (PermissionActionEnum $action): array => ['subject' => $subject, 'scope' => $scope, 'action' => $action],
-                $subject->actions(),
-            ))
+            ->flatMap(static fn (?SpaceEnum $space): array => collect($subject->actions())
+                ->flatMap(static fn (PermissionActionEnum $action): array => array_map(
+                    static fn (?ScopeEnum $scope): array => ['subject' => $subject, 'space' => $space, 'action' => $action, 'scope' => $scope],
+                    self::variantsOf($subject, $action),
+                ))
+                ->all())
             ->all());
+    }
+
+    /**
+     * The plain name (null) and, for a scoped action, every scope of the subject.
+     *
+     * @return list<ScopeEnum|null>
+     */
+    private static function variantsOf(Subject $subject, PermissionActionEnum $action): array
+    {
+        return $subject->isScoped($action) ? [null, ...$subject->scopes()] : [null];
     }
 
     /**
@@ -341,6 +382,10 @@ final class PermissionRegistry
 
         if ($declared === null) {
             return array_values(array_filter($this->impliedActions[(string) $action->value] ?? [], $subject->supports(...)));
+        }
+
+        if (collect($declared)->contains(PermissionDefaults::isShorthand(...))) {
+            throw PermissionException::shorthandAction(\sprintf('the implied actions of [%s]', $subject->id()));
         }
 
         $unsupported = collect($declared)->first(static fn (PermissionActionEnum $implied): bool => ! $subject->supports($implied));

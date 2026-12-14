@@ -53,12 +53,16 @@ Every option is an interface on the subject, on a class and on an enum alike. Le
 | Every space | `UsesSpaces`, with the space enum in the `spaces` config key | `admin:post:view`, `portal:post:view` |
 | Own spaces | `UsesCustomSpaces`, `spaces()` returns `[Space::ADMIN]` | `admin:post:view` |
 | Fewer spaces | `ExceptSpaces`, `exceptSpaces()` returns `[Space::PORTAL]` | every space but `portal` |
+| Default scopes (models only) | `UsesScopes`, with the scope enum in the `scopes` config key | `post:update`, `post:update:own`, `post:update:related`, and so on for every scoped action; see [scopes](#scopes) |
+| Own scopes | `UsesCustomScopes`, `scopes()` returns `[PermissionScope::OWN]` | `post:update`, `post:update:own` |
+| More scopes | `ExtendScopes`, `extendScopes()` returns `[PostScope::TEAM]` | the default names and `post:update:team` |
+| Fewer scopes | `ExceptScopes`, `exceptScopes()` returns `[PermissionScope::RELATED]` | the default names without the `related` ones |
 | Group | `UsesGroup`, `group()` returns `'blog'` | `blog:post:view` |
 | Allowed per space | `FiltersPerSpace`, `allowedForSpace()` returns `false` for `Space::PORTAL` | `admin:post:view` only; see [allowed per space](#allowed-per-space) |
 | Own implied actions | `ImpliesActions`, `impliedActions()` | Names unchanged; see [implied actions](#implied-actions) |
 | Labels | `HasLabel`, `label()` and `description()` | Names unchanged; for admin screens |
 
-`UsesActions` and `UsesSpaces` need no methods. `ExtendActions` and `ExceptActions` include `UsesActions`, and `ExceptSpaces` includes `UsesSpaces`, so a subject names only the refinement. They apply on top of the subject's own list too: `ExceptSpaces` next to `UsesCustomSpaces` leaves spaces out of `spaces()`. An action in both `extendActions()` and `exceptActions()` is left out. The default actions are the cases of the action enum in the `actions` config key, `PermissionAction` unless the app changes it. Every space is every case of the enum in the `spaces` config key. A subject only writes `actions()` or `spaces()` when it implements `UsesCustomActions` or `UsesCustomSpaces`. A subject with `UsesSpaces` but without its own spaces throws a `PermissionException` while `spaces` is `null`.
+`UsesActions`, `UsesSpaces` and `UsesScopes` need no methods. `ExtendActions` and `ExceptActions` include `UsesActions`, `ExceptSpaces` includes `UsesSpaces`, and `UsesCustomScopes`, `ExtendScopes` and `ExceptScopes` include `UsesScopes`, which includes `UsesActions`, so a subject names only the refinement. They apply on top of the subject's own list too: `ExceptSpaces` next to `UsesCustomSpaces` leaves spaces out of `spaces()`. An action in both `extendActions()` and `exceptActions()` is left out. The default actions are the cases of the action enum in the `actions` config key, `PermissionAction` unless the app changes it. Every space is every case of the enum in the `spaces` config key. A subject only writes `actions()` or `spaces()` when it implements `UsesCustomActions` or `UsesCustomSpaces`. A subject with `UsesSpaces` but without its own spaces throws a `PermissionException` while `spaces` is `null`.
 
 The config adds options for every name at once: a `prefix`, the `separator` and the `normalizer`. See [installation](installation.md#config-keys).
 
@@ -138,7 +142,7 @@ See [checking permissions](checking-permissions.md#rules-the-gate-applies).
 
 ## Actions
 
-`PermissionAction` is the default set: `viewAny`, `view`, `create`, `update`, `delete`, `restore`, `destroy`. Its values never change. An app's own set is a string-backed enum:
+`PermissionAction` is the default set: `viewAny`, `view`, `create`, `update`, `delete`, `restore`, `destroy`. Its values never change. Its `ALL` case is a shorthand for [permission lists](permission-lists.md#every-action-at-once) only: it is never one of a subject's actions and never a name, and listing it in `actions()`, `extendActions()`, `exceptActions()` or `impliedActions()` throws. An app's own set is a string-backed enum:
 
 ```php
 enum PostAction: string implements PermissionActionEnum
@@ -174,6 +178,46 @@ final class Post extends Model implements ExtendActions, PermissionSubject, Uses
 
 `UsesCustomActions` lists its actions as they are; `self::defaultActions()` of the `UsesDefaultActions` trait follows the rule above. The `soft_delete_actions` config key lists the actions concerned; `[]` gives every subject all default actions.
 
+### Scopes
+
+A scope narrows an action to some records: `post:update:own` lets a user update the posts they own, `post:update:related` the posts they are related to, next to the plain `post:update` for every post. Only a model uses scopes, as the record decides whether it is in a scope; `UsesScopes` on any other class or on an enum throws.
+
+```php
+final class Post extends Model implements PermissionSubject, UsesScopes, UsesSpaces
+{
+    use HasPermissionKey;
+}
+```
+
+`PermissionScope` is the default set: `own` and `related`. Its values never change. Each scope follows the action as the last segment. Per action, the plain name comes first, then one name per scope:
+
+```
+admin:post:viewAny  admin:post:viewAny:own  admin:post:viewAny:related
+admin:post:view     admin:post:view:own     admin:post:view:related
+admin:post:create
+admin:post:update   admin:post:update:own   admin:post:update:related
+…
+```
+
+The action enum decides which actions have scoped names, through `ScopesActions`. In `PermissionAction` every action but `create` is scoped: a record that does not exist yet has no owner. An action enum without `ScopesActions` gets no scoped names.
+
+```php
+enum PostAction: string implements PermissionActionEnum, ScopesActions
+{
+    case PUBLISH = 'publish';
+    case IMPORT = 'import';
+
+    public function isScoped(): bool
+    {
+        return $this === self::PUBLISH;
+    }
+}
+```
+
+An app's own scopes are a string-backed enum that implements `ScopeEnum`. Name it in the `scopes` config key to make it the default set, or return its cases from `scopes()` or `extendScopes()` on one model. `PermissionScope` implements `HasLabel`, so a screen can show an action label with a scope label: "Update (Only own)".
+
+Implied actions stay within their scope: `update:own` implies `view:own`.
+
 ### Implied actions
 
 One action can grant others on the same subject in the same space. By default the config says update grants view and view grants viewAny:
@@ -185,7 +229,7 @@ One action can grant others on the same subject in the same space. By default th
 ],
 ```
 
-A user with `admin:post:update` then passes a Gate check of `admin:post:view` and, through the chain, `admin:post:viewAny`. The rule applies to every subject that lists both actions; a subject without `view` is skipped. Set `'implied_actions' => []` to turn it off.
+A user with `admin:post:update` then passes a Gate check of `admin:post:view` and, through the chain, `admin:post:viewAny`. A scoped grant implies within its scope: `admin:post:update:own` implies `admin:post:view:own`. The rule applies to every subject that lists both actions; a subject without `view` is skipped. Set `'implied_actions' => []` to turn it off.
 
 A subject that implements `ImpliesActions` replaces the config with its own rules:
 
@@ -210,5 +254,7 @@ Only files that name one of the two interfaces are loaded, plus files that name 
 ## The name format
 
 ```
-[prefix]:[space]:[group]:[key]:[action]
+[prefix]:[space]:[group]:[key]:[action]:[scope]
 ```
+
+Every segment but the key is optional; the scope only follows a scoped action of a model with scopes.
