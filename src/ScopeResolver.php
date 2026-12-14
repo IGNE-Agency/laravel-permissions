@@ -52,12 +52,12 @@ final class ScopeResolver
             return null;
         }
 
-        $subject = $scopable['subject'];
+        $subject = $scopable->subject;
         $target = $arguments[0] ?? null;
         $model = $target instanceof Model && is_a($target, $subject->type()) ? $target : null;
         $withoutModel = $target === null || \is_string($target);
 
-        if ($model === null && ! ($withoutModel && $scopable['action'] === PermissionAction::VIEW_ANY)) {
+        if ($model === null && ! ($withoutModel && $scopable->action === PermissionAction::VIEW_ANY)) {
             return null;
         }
 
@@ -69,7 +69,7 @@ final class ScopeResolver
             $gate = $this->gate->forUser($user);
 
             foreach ($subject->scopes() as $scope) {
-                $granted = $gate->allows($registry->name($subject, $scopable['action'], $scopable['space'], $scope), $arguments);
+                $granted = $gate->allows($registry->name($subject, $scopable->action, $scopable->space, $scope), $arguments);
 
                 if ($granted && (! $model instanceof ResolvesScopes || $model->isInScope($scope, $user))) {
                     return true;
