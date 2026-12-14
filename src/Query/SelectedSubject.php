@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Igne\Permissions\Query;
 
-use Igne\Permissions\Contracts\PermissionActionEnum;
+use Igne\Permissions\SelectedActions;
 use Igne\Permissions\Subject;
 
 /**
@@ -14,25 +14,16 @@ use Igne\Permissions\Subject;
  */
 final readonly class SelectedSubject
 {
-    /**
-     * @param  list<PermissionActionEnum>|null  $actions  null for every action
-     */
     public function __construct(
         public Subject $subject,
-        public ?array $actions,
+        public SelectedActions $actions,
     ) {}
 
     /**
-     * The actions joined with those already selected; every action (null) wins.
-     *
-     * @param  list<PermissionActionEnum>|null  $actions
+     * The actions joined with those already selected; every action wins.
      */
-    public function withActions(?array $actions): self
+    public function withActions(SelectedActions $actions): self
     {
-        if ($this->actions === null || $actions === null) {
-            return new self($this->subject, null);
-        }
-
-        return new self($this->subject, array_values(array_unique([...$this->actions, ...$actions], SORT_REGULAR)));
+        return new self($this->subject, $this->actions->merge($actions));
     }
 }
