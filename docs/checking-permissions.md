@@ -104,6 +104,29 @@ Post::query()->whereAuthorized($user, PermissionAction::VIEW_ANY)->paginate();
 
 The names are built without `in()`, so the user's spaces apply as for every check: a user in two spaces gets the scopes of both.
 
+## An action class as the ability
+
+An [action class](defining-permissions.md) is a subject without actions, so it has one name per space. Pass the class itself to the Gate instead of a string:
+
+```php
+$user->can(PublishPost::class);          // the name '{space}:publishPost' in the user's space
+$user->can(PublishPost::class, $post);   // PostPolicy::publishPost(), when the policy has it
+```
+
+With a first argument whose policy has a method named after the class in camel case, `publishPost()` for `PublishPost`, that method decides. It runs through the Gate, so the policy's `before()` and every `after` callback apply, and a `Response::deny()` message reaches `Gate::inspect()`. The method checks the permission itself, in the space it needs, next to its rules for the record:
+
+```php
+public function publishPost(User $user, Post $post): bool
+{
+    return $user->can(permission()->in(Space::ADMIN)->name(PublishPost::class))
+        && ! $post->isPublished();
+}
+```
+
+Without such a method, or without an argument, the class's own name decides in the checked user's space, as `$user->can(permission()->name(PublishPost::class))` would. A subject with actions, such as a model, is no ability: `$user->can(Post::class)` is left to the Gate, which denies it.
+
+In a controller, `$this->authorize(PublishPost::class, $post)` does not work: Laravel's `AuthorizesRequests` reads a string with a backslash as a model class and guesses the ability from the method name. Ask the Gate instead, through the injected `Illuminate\Contracts\Auth\Access\Gate` or `Gate::authorize(PublishPost::class, $post)`, or from a Form Request's `authorize()`.
+
 ## Space access on a route group
 
 `EnsureSpaceAccess` lets a request through only for a user who holds the `access` permission of one of the given spaces, such as the spaces a single-page app serves while an admin panel has its own:
@@ -132,12 +155,13 @@ When the space is not the user's own, name it: `$user->can(permission()->in(Spac
 
 ## Rules the Gate applies
 
-Four `Gate::before` hooks run ahead of any callback that grants, Spatie's or the app's own. Each steps aside for a name it has no rule for:
+Five `Gate::before` hooks run ahead of any callback that grants, Spatie's or the app's own. Each steps aside for a name it has no rule for:
 
 1. **Space access**: in a space that requires access (every space, by default), a name is denied unless the user also holds the space's `access`.
-2. **The placeholder**: replaced by the user's space, as above.
-3. **Scopes**: a plain name is granted when the user holds one of its scoped names and the model passed to the check is in that scope, as above.
-4. **Implied actions**: a name is granted when the user holds a name that implies it, such as `admin:post:update` for `admin:post:view` with the default config. Within a scope too: `update:own` implies `view:own`, so `$user->can(permission()->view($post), $post)` passes for the author who holds only `update:own`.
+2. **Action classes**: an action class as the ability goes to its policy method or its own name, as above.
+3. **The placeholder**: replaced by the user's space, as above.
+4. **Scopes**: a plain name is granted when the user holds one of its scoped names and the model passed to the check is in that scope, as above.
+5. **Implied actions**: a name is granted when the user holds a name that implies it, such as `admin:post:update` for `admin:post:view` with the default config. Within a scope too: `update:own` implies `view:own`, so `$user->can(permission()->view($post), $post)` passes for the author who holds only `update:own`.
 
 Both rules are configured in `config/permissions.php` and can be overridden per space enum or per subject; see [spaces that require access](defining-permissions.md#spaces-that-require-access) and [implied actions](defining-permissions.md#implied-actions).
 
@@ -173,6 +197,7 @@ In an app on Spatie: Spatie caches permissions for 24 hours and flushes the cach
 | A name in a space that requires access, without that `access` | Denied, 403 from the middlewares |
 | An implied action the subject does not list | `PermissionException` |
 | A scoped check or `whereAuthorized()` on a model without `ResolvesScopes` | `PermissionException` |
+| A permission subject class as the ability that is not registered | `PermissionException` |
 | A scoped grant and a check without the model, for any action but `viewAny` | Denied |
 
 A placeholder check evaluates twice, so `GateEvaluated` events and `Gate::after` callbacks see `{space}:post:view` and then `admin:post:view`.

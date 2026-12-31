@@ -26,6 +26,7 @@ final class PermissionsServiceProvider extends ServiceProvider
         // hand the Gate Closures, which it reflects on to skip guests.
         $this->app->extend(Gate::class, static function (Gate $gate): Gate {
             $gate->before((new SpaceAccessRule($gate))->resolve(...));
+            $gate->before((new ActionClassResolver($gate))->resolve(...));
             $gate->before((new PermissionSpaceResolver($gate))->resolve(...));
             $gate->before((new ScopeResolver($gate))->resolve(...));
             $gate->before((new ImpliedActionResolver($gate))->resolve(...));
