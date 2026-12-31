@@ -125,6 +125,8 @@ public function publishPost(User $user, Post $post): bool
 
 Without such a method, or without an argument, the class's own name decides in the checked user's space, as `$user->can(permission()->name(PublishPost::class))` would. A subject with actions, such as a model, is no ability: `$user->can(Post::class)` is left to the Gate, which denies it.
 
+In a controller, `$this->authorize(PublishPost::class, $post)` does not work: Laravel's `AuthorizesRequests` reads a string with a backslash as a model class and guesses the ability from the method name. Ask the Gate instead, through the injected `Illuminate\Contracts\Auth\Access\Gate` or `Gate::authorize(PublishPost::class, $post)`, or from a Form Request's `authorize()`.
+
 ## Space access on a route group
 
 `EnsureSpaceAccess` lets a request through only for a user who holds the `access` permission of one of the given spaces, such as the spaces a single-page app serves while an admin panel has its own:
